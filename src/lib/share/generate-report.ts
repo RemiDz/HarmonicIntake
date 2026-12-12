@@ -1,45 +1,18 @@
 import type { FrequencyProfile } from '@/lib/types';
 import {
-  getFrequencyRangeDescription,
+  getChakraDescription,
+  getToneDescription,
   getJitterDescription,
   getShimmerDescription,
   getHnrDescription,
   getPitchRangeDescription,
   getHumanInstrumentSuggestion,
 } from '@/lib/profile/humanize';
-import { getStabilityLabel } from '@/lib/profile/recommendations';
-
-function escapeHtml(str: string): string {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
+import { escapeHtml, formatNote, renderPNG, savePNG } from '@/lib/share/export-image';
 
 function formatCents(cents: number): string {
   if (cents === 0) return '±0';
   return cents > 0 ? `+${cents}` : `${cents}`;
-}
-
-function steadinessLabel(jitterRel: number): string {
-  if (jitterRel < 0.5) return 'Calm';
-  if (jitterRel < 1.0) return 'Natural';
-  return 'Fluid';
-}
-
-function projectionLabel(shimmerDb: number): string {
-  if (shimmerDb < 0.2) return 'Strong';
-  if (shimmerDb < 0.4) return 'Gentle';
-  return 'Soft';
-}
-
-function clarityLabel(hnr: number): string {
-  if (hnr >= 28) return 'Clear';
-  if (hnr >= 20) return 'Warm';
-  return 'Soft';
-}
-
-function expressivenessLabel(semitones: number): string {
-  if (semitones >= 6) return 'Dynamic';
-  if (semitones >= 3) return 'Balanced';
-  return 'Focused';
 }
 
 function buildChakraRows(profile: FrequencyProfile): string {
@@ -49,7 +22,7 @@ function buildChakraRows(profile: FrequencyProfile): string {
     .map(
       (cs) => `
       <div class="chakra-row">
-        <span class="chakra-percent">${cs.score}%</span>
+        <span class="chakra-percent">${cs.score}/100</span>
         <div class="chakra-dot-container">
           <div class="chakra-bar-bg">
             <div class="chakra-bar-fill" style="width: ${cs.score}%; background: ${cs.color};"></div>
@@ -63,26 +36,25 @@ function buildChakraRows(profile: FrequencyProfile): string {
 
 function buildQualityItems(profile: FrequencyProfile): string {
   const vp = profile.voiceProfile;
-  const accent = profile.dominantChakra.color;
+  const hasCycles = vp.cycleCount >= 3;
+  const unavailable = 'Too few voice cycles were detected for this estimate.';
   const items = [
     {
-      name: 'Vocal Steadiness',
-      level: steadinessLabel(vp.jitter.relative),
-      desc: getJitterDescription(vp.jitter.relative),
+      name: 'Cycle variation (jitter)',
+      unavailable: !hasCycles,
+      desc: hasCycles ? getJitterDescription(vp.jitter.relative) : unavailable,
     },
     {
-      name: 'Projection',
-      level: projectionLabel(vp.shimmer.db),
-      desc: getShimmerDescription(vp.shimmer.db),
+      name: 'Amplitude variation (shimmer)',
+      unavailable: !hasCycles,
+      desc: hasCycles ? getShimmerDescription(vp.shimmer.db) : unavailable,
     },
     {
-      name: 'Clarity',
-      level: clarityLabel(vp.hnr),
+      name: 'Harmonic clarity (HNR)',
       desc: getHnrDescription(vp.hnr),
     },
     {
-      name: 'Expressiveness',
-      level: expressivenessLabel(vp.pitchRange.rangeSemitones),
+      name: 'Pitch range',
       desc: getPitchRangeDescription(vp.pitchRange.rangeSemitones),
     },
   ];
@@ -92,8 +64,8 @@ function buildQualityItems(profile: FrequencyProfile): string {
       (q) => `
       <div class="quality-item">
         <div class="quality-header">
-          <span class="quality-name" style="color: ${accent}">${q.name}</span>
-          <span class="quality-level">${q.level}</span>
+          <span class="quality-name">${q.name}</span>
+          ${q.unavailable ? '<span class="quality-level">Unavailable</span>' : ''}
         </div>
         <div class="quality-description">${escapeHtml(q.desc)}</div>
       </div>`,
@@ -114,7 +86,6 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
     minute: '2-digit',
   });
 
-  const rangeDesc = getFrequencyRangeDescription(fundamental);
   const stabilityPct = Math.round(stability * 100);
   const accent = dominantChakra.color;
 
@@ -123,47 +94,45 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Frequency Profile — ${noteInfo.note}${noteInfo.octave} ${fundamental}Hz — Harmonic Intake</title>
+  <title>Frequency Profile — ${formatNote(noteInfo)} ${fundamental}Hz — Harmonic Intake</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;600&family=DM+Mono:wght@400&display=swap');
-
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     body {
-      font-family: 'Cormorant Garamond', Georgia, serif;
-      background: linear-gradient(180deg, #050c15 0%, #0d1e30 50%, #0a1520 100%);
+      font-family: Georgia, serif;
+      background: linear-gradient(180deg, #050c15 0%, #091623 50%, #0a1520 100%);
       color: #d8e8f5;
       min-height: 100vh;
-      padding: 40px 20px;
+      padding: 0 12px;
     }
 
-    .container { max-width: 480px; margin: 0 auto; }
+    .container { max-width: 480px; margin: 0 auto; padding: 28px 16px; }
 
     .header { text-align: center; margin-bottom: 40px; }
     .header .label {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 11px;
       letter-spacing: 3px;
       text-transform: uppercase;
-      color: #507090;
+      color: #99b4ca;
       margin-bottom: 12px;
     }
     .header h1 { font-size: 32px; font-weight: 300; margin-bottom: 8px; }
     .header .date {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 13px;
-      color: #507090;
+      color: #99b4ca;
     }
 
     .divider {
       width: 60px; height: 1px;
-      background: linear-gradient(90deg, transparent, #2a4560, transparent);
+      background: linear-gradient(90deg, transparent, #345d80, transparent);
       margin: 32px auto;
     }
 
     .tone-card {
-      background: rgba(13, 30, 48, 0.6);
-      border: 1px solid #162535;
+      background: #0d1e30;
+      border: 1px solid #1a354e;
       border-radius: 16px;
       padding: 32px;
       text-align: center;
@@ -171,14 +140,14 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
     }
     .tone-card .note { font-size: 64px; font-weight: 600; line-height: 1; }
     .tone-card .freq {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 18px;
-      color: #8aa5bb;
+      color: #bfd3e4;
       margin-top: 4px;
     }
     .tone-card .description {
       font-size: 18px;
-      color: #8aa5bb;
+      color: #bfd3e4;
       margin-top: 16px;
       line-height: 1.5;
     }
@@ -190,92 +159,92 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
       margin-bottom: 24px;
     }
     .metric {
-      background: rgba(13, 30, 48, 0.6);
-      border: 1px solid #162535;
+      background: #0d1e30;
+      border: 1px solid #1a354e;
       border-radius: 12px;
       padding: 16px;
       text-align: center;
     }
     .metric .label {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 10px;
       letter-spacing: 2px;
       text-transform: uppercase;
-      color: #507090;
+      color: #99b4ca;
       margin-bottom: 8px;
     }
     .metric .value {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 24px;
       font-weight: 400;
     }
     .metric .sub {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 12px;
-      color: #507090;
+      color: #99b4ca;
       margin-top: 4px;
     }
 
     .qualities {
-      background: rgba(13, 30, 48, 0.6);
-      border: 1px solid #162535;
+      background: #0d1e30;
+      border: 1px solid #1a354e;
       border-radius: 16px;
       padding: 24px;
       margin-bottom: 24px;
     }
     .qualities h2 {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 11px;
       letter-spacing: 3px;
       text-transform: uppercase;
-      color: #507090;
+      color: #99b4ca;
       margin-bottom: 20px;
     }
     .quality-item {
       margin-bottom: 20px;
       padding-bottom: 20px;
-      border-bottom: 1px solid #162535;
+      border-bottom: 1px solid #1a354e;
     }
     .quality-item:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
-    .quality-header { display: flex; justify-content: space-between; margin-bottom: 8px; }
-    .quality-name { font-size: 14px; }
-    .quality-level { font-family: 'DM Mono', monospace; font-size: 13px; color: #8aa5bb; }
-    .quality-description { font-size: 16px; color: #8aa5bb; line-height: 1.5; }
+    .quality-header { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; margin-bottom: 8px; }
+    .quality-name { font-size: 16px; color: #95ceea; }
+    .quality-level { font-family: monospace; font-size: 13px; color: #bfd3e4; }
+    .quality-description { font-size: 16px; color: #bfd3e4; line-height: 1.5; }
 
     .chakra-section {
-      background: rgba(13, 30, 48, 0.6);
-      border: 1px solid #162535;
+      background: #0d1e30;
+      border: 1px solid #1a354e;
       border-radius: 16px;
       padding: 32px 24px;
       margin-bottom: 24px;
     }
     .chakra-section h2 {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 11px;
       letter-spacing: 3px;
       text-transform: uppercase;
-      color: #507090;
+      color: #99b4ca;
       margin-bottom: 24px;
       text-align: center;
     }
     .chakra-row { display: flex; align-items: center; margin-bottom: 16px; }
     .chakra-row:last-child { margin-bottom: 0; }
     .chakra-percent {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 14px;
-      width: 50px;
+      width: 64px;
       text-align: right;
-      color: #8aa5bb;
+      color: #bfd3e4;
     }
     .chakra-dot-container { flex: 1; display: flex; align-items: center; padding: 0 16px; }
     .chakra-bar-bg {
       flex: 1; height: 8px;
-      background: rgba(22, 37, 53, 0.8);
+      background: #1a354e;
       border-radius: 4px;
       overflow: hidden;
     }
     .chakra-bar-fill { height: 100%; border-radius: 4px; }
-    .chakra-name { font-size: 14px; width: 100px; color: #8aa5bb; }
+    .chakra-name { font-size: 14px; width: 100px; color: #bfd3e4; }
 
     .dominant-card {
       border-radius: 16px;
@@ -284,48 +253,48 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
     }
     .dominant-card .chakra-title { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
     .dominant-card .chakra-score {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 14px;
       margin-bottom: 12px;
     }
-    .dominant-card .chakra-insight { font-size: 16px; line-height: 1.6; color: #8aa5bb; }
+    .dominant-card .chakra-insight { font-size: 16px; line-height: 1.6; color: #bfd3e4; }
 
     .guidance {
-      background: rgba(13, 30, 48, 0.6);
-      border: 1px solid #162535;
+      background: #0d1e30;
+      border: 1px solid #1a354e;
       border-radius: 16px;
       padding: 24px;
       margin-bottom: 24px;
     }
     .guidance h2 {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 11px;
       letter-spacing: 3px;
       text-transform: uppercase;
-      color: #507090;
+      color: #99b4ca;
       margin-bottom: 20px;
     }
     .guidance-item { display: flex; align-items: baseline; margin-bottom: 12px; }
     .guidance-icon { margin-right: 12px; font-size: 14px; }
     .guidance-text { font-size: 16px; line-height: 1.5; }
-    .guidance-note { font-family: 'DM Mono', monospace; font-size: 14px; margin-left: 4px; }
+    .guidance-note { font-family: monospace; font-size: 14px; margin-left: 4px; }
     .instruments {
-      font-size: 16px; line-height: 1.6; color: #8aa5bb;
-      margin-top: 16px; padding-top: 16px; border-top: 1px solid #162535;
+      font-size: 16px; line-height: 1.6; color: #bfd3e4;
+      margin-top: 16px; padding-top: 16px; border-top: 1px solid #1a354e;
     }
 
-    .footer { text-align: center; margin-top: 40px; padding-top: 24px; border-top: 1px solid #162535; }
+    .footer { text-align: center; margin-top: 40px; padding-top: 24px; border-top: 1px solid #1a354e; }
     .footer .brand {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 11px;
       letter-spacing: 3px;
       text-transform: uppercase;
-      color: #3a5570;
+      color: #99b4ca;
     }
     .footer .disclaimer {
-      font-size: 12px; color: #3a5570; margin-top: 12px; line-height: 1.5;
+      font-size: 12px; color: #99b4ca; margin-top: 12px; line-height: 1.5;
     }
-    .footer a { color: #4FA8D6; text-decoration: none; }
+    .footer a { color: #70c1e8; text-decoration: none; }
 
     .nav-bar {
       position: sticky;
@@ -336,18 +305,18 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
       justify-content: center;
       gap: 8px;
       padding: 10px 16px;
-      background: rgba(5, 12, 21, 0.92);
+      background: rgba(9, 10, 25, 0.95);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
-      border-bottom: 1px solid #162535;
+      border-bottom: 1px solid #1a354e;
     }
     .nav-btn {
-      font-family: 'DM Mono', monospace;
+      font-family: monospace;
       font-size: 12px;
-      color: #8aa5bb;
+      color: #bfd3e4;
       text-decoration: none;
       background: none;
-      border: 1px solid #162535;
+      border: 1px solid #1a354e;
       border-radius: 8px;
       padding: 8px 16px;
       cursor: pointer;
@@ -356,101 +325,54 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
       display: flex;
       align-items: center;
       gap: 6px;
-      height: 36px;
+      min-height: 44px;
       line-height: 1;
     }
     .nav-btn:hover {
       color: #d8e8f5;
-      border-color: #2a4560;
+      border-color: #345d80;
       background: rgba(22, 37, 53, 0.5);
     }
     .nav-btn:disabled {
       opacity: 0.5;
       cursor: wait;
     }
-    .nav-btn .btn-label { display: inline; }
-    .nav-btn .btn-icon { display: none; font-style: normal; }
+    #report-error { max-width: 480px; margin: 0 auto; color: #95ceea; line-height: 1.5; text-align:center; }
+    .header .label, .container h2 { color: #70c1e8; }
+    .header .label, .footer .brand { font-weight: bold; }
+    .chakra-section .subtitle { color:#99b4ca; font-size:14px; text-align:center; margin: -12px 0 24px; }
 
-    @media (max-width: 380px) {
-      .nav-btn { padding: 8px 12px; flex-direction: column; gap: 2px; height: auto; }
-      .nav-btn .btn-label { display: none; }
-      .nav-btn .btn-icon { display: inline; font-size: 16px; }
+    @media (max-width: 440px) {
+      body { padding: 0; }
+      .nav-bar { padding: 8px; gap: 6px; }
+      .nav-btn { padding: 8px 10px; }
+      .metrics { gap: 6px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .metric { padding: 12px 4px; }
+      .metric .label { letter-spacing: 0; }
+      .metric .value { font-size: 20px; }
+      .metric .sub { font-size: 11px; }
+      .qualities, .guidance, .chakra-section, .dominant-card { padding: 18px; }
+      .chakra-percent { width: 55px; font-size: 12px; }
+      .chakra-name { width: 80px; }
     }
 
     @media print {
-      body { background: #050c15; }
-      .container { max-width: 100%; }
-      .nav-bar { display: none; }
+      body { background: white; padding: 0; }
+      body, body * { color: #0d1e30 !important; }
+      .container { max-width: 100%; padding: 0; }
+      .container > div, .metric { background: white !important; break-inside: avoid; }
+      .chakra-bar-bg, .chakra-bar-fill { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .nav-bar, #report-error { display: none; }
     }
   </style>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"><\/script>
 </head>
 <body>
   <div class="nav-bar">
-    <a class="nav-btn" href="https://sonarus.app" onclick="if(window.opener||window.history.length<=1){window.close();return false;}">
-      <em class="btn-icon">←</em>
-      <span class="btn-label">← Back</span>
-    </a>
-    <button class="nav-btn" onclick="window.print()">
-      <em class="btn-icon">🖨</em>
-      <span class="btn-label">Print</span>
-    </button>
-    <button class="nav-btn" id="dl-btn" onclick="downloadPNG()">
-      <em class="btn-icon">⬇</em>
-      <span class="btn-label">Download</span>
-    </button>
+    <button class="nav-btn" id="back-btn">← Back</button>
+    <button class="nav-btn" id="print-btn">Print</button>
+    <button class="nav-btn" id="dl-btn">Download</button>
   </div>
-  <script>
-    function downloadPNG() {
-      var btn = document.getElementById('dl-btn');
-      var origLabel = btn.querySelector('.btn-label').textContent;
-      btn.disabled = true;
-      btn.querySelector('.btn-label').textContent = 'Saving...';
-      btn.querySelector('.btn-icon').textContent = '⏳';
-      var el = document.querySelector('.container');
-      html2canvas(el, {
-        backgroundColor: '#050c15',
-        scale: 2,
-        useCORS: true,
-        logging: false
-      }).then(function(canvas) {
-        return new Promise(function(resolve) {
-          canvas.toBlob(function(blob) { resolve(blob); }, 'image/png');
-        });
-      }).then(function(blob) {
-        if (!blob) throw new Error('No blob');
-        var d = new Date();
-        var ds = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
-        var fname = 'harmonic-intake-report-' + ds + '.png';
-
-        // Use Web Share API on mobile (saves to Photos / share sheet)
-        if (navigator.share && navigator.canShare) {
-          var file = new File([blob], fname, { type: 'image/png' });
-          var shareData = { files: [file], title: 'My Frequency Profile' };
-          if (navigator.canShare(shareData)) {
-            return navigator.share(shareData);
-          }
-        }
-
-        // Fallback for desktop: blob download
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = fname;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(a.href);
-      }).then(function() {
-        btn.disabled = false;
-        btn.querySelector('.btn-label').textContent = origLabel;
-        btn.querySelector('.btn-icon').textContent = '⬇';
-      }).catch(function() {
-        btn.disabled = false;
-        btn.querySelector('.btn-label').textContent = origLabel;
-        btn.querySelector('.btn-icon').textContent = '⬇';
-      });
-    }
-  <\/script>
+  <div role="alert" id="report-error"></div>
   <div class="container">
 
     <div class="header">
@@ -462,83 +384,96 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
     <div class="divider"></div>
 
     <div class="tone-card">
-      <div class="note" style="color: ${accent}">${escapeHtml(noteInfo.note)}${noteInfo.octave}</div>
-      <div class="freq">${fundamental} Hz</div>
-      <div class="description">A ${escapeHtml(rangeDesc)} tone</div>
+      <div class="note" style="color: ${accent}">${formatNote(noteInfo)}</div>
+      <div class="freq">${fundamental.toFixed(1)} Hz</div>
+      <div class="description">${escapeHtml(getToneDescription(fundamental))}</div>
     </div>
 
     <div class="metrics">
       <div class="metric">
-        <div class="label">Fundamental</div>
-        <div class="value">${fundamental}</div>
-        <div class="sub">Hz</div>
+        <div class="label">Richness</div>
+        <div class="value">${richness}%</div>
+        <div class="sub">Overtones</div>
       </div>
       <div class="metric">
         <div class="label">Note</div>
-        <div class="value">${escapeHtml(noteInfo.note)}${noteInfo.octave}</div>
+        <div class="value">${formatNote(noteInfo)}</div>
         <div class="sub">${formatCents(noteInfo.cents)}¢</div>
       </div>
       <div class="metric">
         <div class="label">Stability</div>
         <div class="value">${stabilityPct}%</div>
-        <div class="sub">${escapeHtml(getStabilityLabel(stability))}</div>
+        <div class="sub">Pitch</div>
       </div>
     </div>
 
     <div class="qualities">
-      <h2>Voice Qualities</h2>
+      <h2>Voice measurements</h2>
       ${buildQualityItems(profile)}
     </div>
 
+    ${
+      profile.chakraScores.length
+        ? `
     <div class="chakra-section">
-      <h2>Your Energy Centres</h2>
+      <h2>Optional reflection</h2>
+      <div class="subtitle">Harmonic Intake uses symbolic associations to map these measurements to seven chakras.</div>
       ${buildChakraRows(profile)}
     </div>
 
-    <div class="dominant-card" style="background: rgba(13, 30, 48, 0.6); border: 1px solid ${accent}40;">
-      <div class="chakra-title" style="color: ${accent}">● ${escapeHtml(dominantChakra.name)} Chakra — ${dominantChakra.score}% ${escapeHtml(dominantChakra.label)}</div>
-      <div class="chakra-insight">${escapeHtml(dominantChakra.description)}</div>
-    </div>
+    <div class="dominant-card" style="background: #0d1e30; border: 1px solid ${accent}40;">
+      <div class="chakra-title" style="color: ${accent}">● ${escapeHtml(dominantChakra.name)} Chakra — ${dominantChakra.score}/100</div>
+      <div class="chakra-insight">${escapeHtml(getChakraDescription(dominantChakra.name))}</div>
+    </div>`
+        : ''
+    }
 
     <div class="guidance">
-      <h2>Session Guidance</h2>
+      <h2>Tones to explore</h2>
       <div class="guidance-item">
         <span class="guidance-icon">◆</span>
-        <span class="guidance-text">Grounding tone:
-          <span class="guidance-note" style="color: ${accent}">${escapeHtml(noteInfo.note)}${noteInfo.octave}</span>
-          — matches your natural frequency
+        <span class="guidance-text">Average pitch
+          <span class="guidance-note" style="color: ${accent}">${formatNote(noteInfo)}</span>
+          · ${fundamental.toFixed(1)} Hz
         </span>
       </div>
       <div class="guidance-item">
         <span class="guidance-icon">◆</span>
-        <span class="guidance-text">Expansion tone:
-          <span class="guidance-note" style="color: ${accent}">${escapeHtml(fifth.note.note)}${fifth.note.octave}</span>
-          — opens and uplifts
+        <span class="guidance-text">Perfect fifth
+          <span class="guidance-note" style="color: ${accent}">${formatNote(fifth.note)}</span>
+          · ${fifth.freq.toFixed(1)} Hz
         </span>
       </div>
       <div class="guidance-item">
         <span class="guidance-icon">◆</span>
-        <span class="guidance-text">Release tone:
-          <span class="guidance-note" style="color: ${accent}">${escapeHtml(third.note.note)}${third.note.octave}</span>
-          — supports emotional letting go
+        <span class="guidance-text">Minor third
+          <span class="guidance-note" style="color: ${accent}">${formatNote(third.note)}</span>
+          · ${third.freq.toFixed(1)} Hz
         </span>
+      </div>
+      <div class="guidance-item">
+        <span class="guidance-icon">◆</span>
+        <span class="guidance-text">The optional binaural tone plays two frequencies 7.83 Hz apart. Use headphones to hear one in each ear.</span>
       </div>
       <div class="instruments">${escapeHtml(getHumanInstrumentSuggestion(richness))}</div>
     </div>
 
-    ${profile.voiceValidation?.status === 'warn' ? `
+    ${
+      profile.voiceValidation?.status === 'warn'
+        ? `
     <div style="background:rgba(240,145,58,0.05);border:1px solid rgba(240,145,58,0.2);border-radius:12px;padding:16px;margin-bottom:24px;text-align:center;">
-      <div style="font-family:'DM Mono',monospace;font-size:12px;color:#F0913A;">
-        Recording conditions: ${Math.round(profile.voiceValidation.voiceRatio * 100)}% voice clarity.
-        Results may be less precise than a higher-clarity recording.
+      <div style="font-family:monospace;font-size:12px;color:#95ceea;">
+        Voice detected in ${Math.round(profile.voiceValidation.voiceRatio * 100)}% of frames.
+        Limited pitch data or a wide pitch range may affect these results.
       </div>
-    </div>` : ''}
+    </div>`
+        : ''
+    }
 
     <div class="footer">
       <div class="brand">Harmonic Intake</div>
       <div class="disclaimer">
-        This analysis explores the acoustic qualities of your voice through a wellness lens.
-        It is not a medical or clinical assessment.<br><br>
+        These acoustic estimates are for personal exploration. The symbolic associations are optional.<br><br>
         <a href="https://sonarus.app">sonarus.app</a>
       </div>
     </div>
@@ -547,7 +482,39 @@ export function generateHTMLReport(profile: FrequencyProfile): void {
 </body>
 </html>`;
 
-  const blob = new Blob([html], { type: 'text/html' });
-  const url = URL.createObjectURL(blob);
-  window.open(url, '_blank');
+  const popup = window.open('', '_blank');
+  if (!popup) throw new Error('Allow pop-ups to open your report.');
+
+  const doc = popup.document;
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const content = doc.querySelector<HTMLElement>('.container')!;
+  const error = doc.getElementById('report-error')!;
+  const download = doc.querySelector<HTMLButtonElement>('#dl-btn')!;
+  doc.getElementById('back-btn')!.onclick = () => popup.close();
+  doc.getElementById('print-btn')!.onclick = () => popup.print();
+
+  // Load the app's own renderer while the report is open. A failed load can be retried on tap.
+  void import('html2canvas').catch(() => undefined);
+  download.onclick = async () => {
+    download.disabled = true;
+    download.textContent = 'Saving…';
+    error.textContent = '';
+    try {
+      const blob = await renderPNG(content);
+      const recorded = profile.timestamp;
+      const month = String(recorded.getMonth() + 1).padStart(2, '0');
+      const day = String(recorded.getDate()).padStart(2, '0');
+      const filename = `harmonic-intake-report-${recorded.getFullYear()}-${month}-${day}.png`;
+      await savePNG(blob, filename, 'My Frequency Profile', false, popup);
+    } catch {
+      error.textContent = 'Could not save your report. Try again or use Print.';
+      error.scrollIntoView?.({ block: 'center' });
+    } finally {
+      download.disabled = false;
+      download.textContent = 'Download';
+    }
+  };
 }

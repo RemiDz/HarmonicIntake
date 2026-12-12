@@ -11,6 +11,7 @@ interface VoiceQualityBarProps {
   description: string;
   color: string;
   delay?: number;
+  valueLabel?: string;
 }
 
 export function VoiceQualityBar({
@@ -21,6 +22,7 @@ export function VoiceQualityBar({
   description,
   color,
   delay = 0,
+  valueLabel,
 }: VoiceQualityBarProps) {
   const clamped = Math.max(0, Math.min(100, position));
 
@@ -35,7 +37,7 @@ export function VoiceQualityBar({
       <div className="mb-2 flex items-center justify-between">
         <p className="text-xs font-medium text-text-primary">{label}</p>
         <p className="font-mono text-[10px] text-text-muted">
-          {clamped < 35 ? leftLabel : clamped > 65 ? rightLabel : 'Balanced'}
+          {valueLabel ?? (clamped < 35 ? leftLabel : clamped > 65 ? rightLabel : 'Balanced')}
         </p>
       </div>
 

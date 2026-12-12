@@ -7,7 +7,10 @@ import type { FrequencyProfile } from '@/lib/types';
 import VoiceWaveform from '@/components/viz/VoiceWaveform';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { generateComparisonCard } from '@/lib/share/generate-comparison-card';
+import {
+  generateComparisonCard,
+  generateChangeSummary,
+} from '@/lib/share/generate-comparison-card';
 
 interface ComparisonScreenProps {
   before: FrequencyProfile;
@@ -26,93 +29,35 @@ const fadeInUp = {
   visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: 'easeOut' } },
 };
 
-function delta(a: number, b: number): string {
-  const diff = b - a;
-  if (diff > 0) return `+${Math.round(diff)}`;
-  return `${Math.round(diff)}`;
-}
-
-function directionWord(a: number, b: number): string {
-  if (b > a + 1) return 'increased';
-  if (b < a - 1) return 'decreased';
-  return 'stayed steady';
-}
-
-function generateChangeSummary(before: FrequencyProfile, after: FrequencyProfile): string[] {
-  const lines: string[] = [];
-
-  const stabBefore = Math.round(before.stability * 100);
-  const stabAfter = Math.round(after.stability * 100);
-  if (Math.abs(stabAfter - stabBefore) > 2) {
-    lines.push(`Stability ${directionWord(stabBefore, stabAfter)} from ${stabBefore}% to ${stabAfter}%.`);
-  }
-
-  if (Math.abs(after.richness - before.richness) > 3) {
-    lines.push(`Overtone richness ${directionWord(before.richness, after.richness)} from ${before.richness}% to ${after.richness}%.`);
-  }
-
-  const hnrBefore = Math.round(before.voiceProfile.hnr);
-  const hnrAfter = Math.round(after.voiceProfile.hnr);
-  if (Math.abs(hnrAfter - hnrBefore) > 2) {
-    lines.push(`Vocal clarity ${directionWord(hnrBefore, hnrAfter)} from ${hnrBefore} dB to ${hnrAfter} dB.`);
-  }
-
-  if (before.dominantChakra.name !== after.dominantChakra.name) {
-    lines.push(`Dominant chakra shifted from ${before.dominantChakra.name} to ${after.dominantChakra.name}.`);
-  }
-
-  const freqDiff = Math.abs(after.fundamental - before.fundamental);
-  if (freqDiff > 5) {
-    lines.push(`Fundamental frequency moved from ${before.fundamental} Hz to ${after.fundamental} Hz.`);
-  }
-
-  if (before.voiceValidation && after.voiceValidation) {
-    const clarBefore = Math.round(before.voiceValidation.voiceRatio * 100);
-    const clarAfter = Math.round(after.voiceValidation.voiceRatio * 100);
-    if (Math.abs(clarAfter - clarBefore) > 5) {
-      lines.push(`Voice clarity ${directionWord(clarBefore, clarAfter)} from ${clarBefore}% to ${clarAfter}%.`);
+export function ComparisonScreen({
+  before,
+  after,
+  onReset,
+  onBackToResults,
+}: ComparisonScreenProps) {
+  const [busy, setBusy] = useState<'share' | 'download' | null>(null);
+  const [error, setError] = useState('');
+  const handleExport = async (action: 'share' | 'download') => {
+    if (busy) return;
+    setBusy(action);
+    setError('');
+    try {
+      await generateComparisonCard(before, after, { forceDownload: action === 'download' });
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not create the comparison. Please try again.',
+      );
+    } finally {
+      setBusy(null);
     }
-  }
+  };
 
-  if (lines.length === 0) {
-    lines.push('Your voice profile remained consistent between recordings.');
-  }
-
-  return lines;
-}
-
-export function ComparisonScreen({ before, after, onReset, onBackToResults }: ComparisonScreenProps) {
   const changes = generateChangeSummary(before, after);
-  const [sharing, setSharing] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-
-  const handleShare = async () => {
-    setSharing(true);
-    try {
-      await generateComparisonCard(before, after);
-    } finally {
-      setSharing(false);
-    }
-  };
-
-  const handleDownload = async () => {
-    setDownloading(true);
-    try {
-      await generateComparisonCard(before, after, { forceDownload: true });
-    } finally {
-      setDownloading(false);
-    }
-  };
-
-  // Merge chakra scores for comparison (both arrays have same order)
-  const chakraPairs = before.chakraScores.map((bs, i) => ({
-    name: bs.name,
-    color: bs.color,
-    before: bs.score,
-    after: after.chakraScores[i]?.score ?? 0,
-  }));
-  // Display Crown → Root
-  const chakraPairsReversed = [...chakraPairs].reverse();
+  const chakraPairsReversed = [...before.chakraScores].reverse().flatMap((first) => {
+    const second = after.chakraScores.find((item) => item.name === first.name);
+    if (!second) return [];
+    return [{ name: first.name, color: first.color, before: first.score, after: second.score }];
+  });
 
   return (
     <motion.div
@@ -123,7 +68,10 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
     >
       <div className="w-full max-w-[420px] space-y-6">
         {/* Top action bar */}
-        <motion.div variants={fadeInUp} className="flex items-center justify-between gap-2">
+        <motion.div
+          variants={fadeInUp}
+          className="flex flex-wrap items-center justify-between gap-2"
+        >
           <button
             onClick={onBackToResults}
             className="group flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary"
@@ -132,16 +80,32 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
             Back
           </button>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={handleShare} disabled={sharing}>
+            <Button
+              variant="secondary"
+              className="max-[420px]:px-3"
+              onClick={() => handleExport('share')}
+              disabled={!!busy}
+            >
               <Share2 size={14} />
-              {sharing ? 'Sharing...' : 'Share'}
+              {busy === 'share' ? 'Sharing...' : 'Share'}
             </Button>
-            <Button variant="secondary" onClick={handleDownload} disabled={downloading}>
+            <Button
+              variant="secondary"
+              className="max-[420px]:px-3"
+              onClick={() => handleExport('download')}
+              disabled={!!busy}
+            >
               <Download size={14} />
-              {downloading ? 'Saving...' : 'Download'}
+              {busy === 'download' ? 'Saving...' : 'Download'}
             </Button>
           </div>
         </motion.div>
+
+        {error && (
+          <p role="alert" className="text-center text-xs text-error">
+            {error}
+          </p>
+        )}
 
         {/* Header */}
         <motion.div variants={fadeInUp} className="text-center">
@@ -149,17 +113,28 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
             <ArrowRight size={16} />
             <span className="font-mono text-xs tracking-wider uppercase">Before &amp; After</span>
           </div>
-          <h2 className="font-display text-3xl font-light text-text-primary">
-            Voice Comparison
-          </h2>
+          <h2 className="font-display text-3xl font-light text-text-primary">Voice Comparison</h2>
         </motion.div>
 
-        {/* Waveforms side by side */}
+        {(before.voiceValidation.status === 'warn' || after.voiceValidation.status === 'warn') && (
+          <motion.p
+            variants={fadeInUp}
+            role="alert"
+            className="rounded-xl border border-warning/20 bg-warning/5 px-4 py-3 text-xs leading-relaxed text-warning"
+          >
+            One or both takes had limited pitch data or a wide pitch range. Compare with care.
+          </motion.p>
+        )}
+
+        {/* Recorded waveforms */}
         <motion.div variants={fadeInUp}>
           <Card className="p-4">
             <div className="space-y-3">
               <div>
-                <p className="mb-1 font-mono text-[10px] text-text-dim">Before</p>
+                <p className="mb-1 font-mono text-[10px] text-text-dim">
+                  Before · {before.noteInfo.note.replace('#', '♯')}
+                  {before.noteInfo.octave} · {before.fundamental.toFixed(1)} Hz
+                </p>
                 <VoiceWaveform
                   timeDomainData={before.frozenWaveform}
                   rmsEnergy={before.voiceProfile.rmsEnergy}
@@ -169,7 +144,10 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
                 />
               </div>
               <div>
-                <p className="mb-1 font-mono text-[10px] text-text-dim">After</p>
+                <p className="mb-1 font-mono text-[10px] text-text-dim">
+                  After · {after.noteInfo.note.replace('#', '♯')}
+                  {after.noteInfo.octave} · {after.fundamental.toFixed(1)} Hz
+                </p>
                 <VoiceWaveform
                   timeDomainData={after.frozenWaveform}
                   rmsEnergy={after.voiceProfile.rmsEnergy}
@@ -189,45 +167,33 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
             <div className="space-y-3">
               <MetricRow
                 label="Fundamental"
-                before={`${before.fundamental} Hz`}
-                after={`${after.fundamental} Hz`}
-                change={delta(before.fundamental, after.fundamental)}
-                improved={after.fundamental > 0}
+                a={before.fundamental}
+                b={after.fundamental}
+                unit="Hz"
               />
               <MetricRow
                 label="Stability"
-                before={`${Math.round(before.stability * 100)}%`}
-                after={`${Math.round(after.stability * 100)}%`}
-                change={delta(before.stability * 100, after.stability * 100)}
-                improved={after.stability >= before.stability}
+                a={before.stability * 100}
+                b={after.stability * 100}
+                unit="%"
               />
               <MetricRow
                 label="Clarity (HNR)"
-                before={`${Math.round(before.voiceProfile.hnr)} dB`}
-                after={`${Math.round(after.voiceProfile.hnr)} dB`}
-                change={delta(before.voiceProfile.hnr, after.voiceProfile.hnr)}
-                improved={after.voiceProfile.hnr >= before.voiceProfile.hnr}
+                a={before.voiceProfile.hnr}
+                b={after.voiceProfile.hnr}
+                unit="dB"
               />
+              <MetricRow label="Richness" a={before.richness} b={after.richness} unit="%" />
               <MetricRow
-                label="Richness"
-                before={`${before.richness}%`}
-                after={`${after.richness}%`}
-                change={delta(before.richness, after.richness)}
-                improved={after.richness >= before.richness}
+                label="Voice detection"
+                a={before.voiceValidation.voiceRatio * 100}
+                b={after.voiceValidation.voiceRatio * 100}
+                unit="%"
               />
-              {before.voiceValidation && after.voiceValidation && (
-                <MetricRow
-                  label="Voice Clarity"
-                  before={`${Math.round(before.voiceValidation.voiceRatio * 100)}%`}
-                  after={`${Math.round(after.voiceValidation.voiceRatio * 100)}%`}
-                  change={delta(
-                    before.voiceValidation.voiceRatio * 100,
-                    after.voiceValidation.voiceRatio * 100,
-                  )}
-                  improved={after.voiceValidation.voiceRatio >= before.voiceValidation.voiceRatio}
-                />
-              )}
             </div>
+            <p className="mt-3 text-[10px] text-text-dim">
+              Changes in percentages are shown in percentage points (pp).
+            </p>
           </Card>
         </motion.div>
 
@@ -236,6 +202,9 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
           <Card className="p-4">
             <p className="mb-3 text-[10px] tracking-wider text-text-dim uppercase">
               Chakra Comparison
+            </p>
+            <p className="mb-3 text-[10px] text-text-dim">
+              These symbolic associations offer a starting point for reflection.
             </p>
             <div className="space-y-2.5">
               {chakraPairsReversed.map((pair) => (
@@ -259,7 +228,7 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
                       className="absolute inset-y-0 left-0 rounded-full"
                       style={{ backgroundColor: pair.color, opacity: 0.3 }}
                       initial={{ width: 0 }}
-                      animate={{ width: `${Math.max(2, pair.before)}%` }}
+                      animate={{ width: `${pair.before}%` }}
                       transition={{ duration: 0.5, ease: 'easeOut' }}
                     />
                     {/* After bar (brighter, narrower to show overlay) */}
@@ -267,7 +236,7 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
                       className="absolute left-0 top-[2px] bottom-[2px] rounded-full"
                       style={{ backgroundColor: pair.color }}
                       initial={{ width: 0 }}
-                      animate={{ width: `${Math.max(2, pair.after)}%` }}
+                      animate={{ width: `${pair.after}%` }}
                       transition={{ duration: 0.5, delay: 0.2, ease: 'easeOut' }}
                     />
                   </div>
@@ -275,7 +244,8 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
               ))}
               <div className="mt-2 flex items-center gap-4 pt-1 text-[9px] text-text-dim">
                 <span className="flex items-center gap-1">
-                  <span className="inline-block h-1.5 w-4 rounded-full bg-text-dim opacity-40" /> Before
+                  <span className="inline-block h-1.5 w-4 rounded-full bg-text-dim opacity-40" />{' '}
+                  Before
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="inline-block h-1 w-4 rounded-full bg-text-dim" /> After
@@ -311,7 +281,9 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
                     className="mx-auto mb-1 h-4 w-4 rounded-full"
                     style={{ backgroundColor: before.dominantChakra.color }}
                   />
-                  <p className="font-mono text-[10px] text-text-muted">{before.dominantChakra.name}</p>
+                  <p className="font-mono text-[10px] text-text-muted">
+                    {before.dominantChakra.name}
+                  </p>
                   <p className="text-[9px] text-text-dim">Before</p>
                 </div>
                 <ArrowRight size={14} className="text-text-dim" />
@@ -323,7 +295,9 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
                       boxShadow: `0 0 8px ${after.dominantChakra.color}`,
                     }}
                   />
-                  <p className="font-mono text-[10px] text-text-muted">{after.dominantChakra.name}</p>
+                  <p className="font-mono text-[10px] text-text-muted">
+                    {after.dominantChakra.name}
+                  </p>
                   <p className="text-[9px] text-text-dim">After</p>
                 </div>
               </div>
@@ -359,32 +333,37 @@ export function ComparisonScreen({ before, after, onReset, onBackToResults }: Co
 }
 
 /** Comparison metric row */
-function MetricRow({
-  label,
-  before,
-  after,
-  change,
-  improved,
-}: {
-  label: string;
-  before: string;
-  after: string;
-  change: string;
-  improved: boolean;
-}) {
+function MetricRow({ label, a, b, unit }: { label: string; a: number; b: number; unit: string }) {
+  const places = unit === '%' ? 0 : 1;
+  const left = a.toFixed(places);
+  const right = b.toFixed(places);
+  const delta = Number((Number(right) - Number(left)).toFixed(places));
+  const suffix = unit === '%' ? '%' : ' ' + unit;
+  const change = (delta > 0 ? '+' : '') + delta.toFixed(places);
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex flex-wrap items-center justify-between gap-1">
       <span className="text-[10px] text-text-dim">{label}</span>
       <div className="flex items-center gap-2">
-        <span className="font-mono text-[10px] text-text-muted">{before}</span>
+        <span className="font-mono text-[10px] text-text-muted">
+          {left}
+          {suffix}
+        </span>
         <ArrowRight size={10} className="text-text-dim" />
-        <span className="font-mono text-[10px] text-text-secondary">{after}</span>
+        <span className="font-mono text-[10px] text-text-secondary">
+          {right}
+          {suffix}
+        </span>
         <span
           className={`font-mono text-[9px] ${
-            change.startsWith('+') ? 'text-success' : change.startsWith('-') ? 'text-warning' : 'text-text-dim'
+            change.startsWith('+')
+              ? 'text-success'
+              : change.startsWith('-')
+                ? 'text-warning'
+                : 'text-text-dim'
           }`}
         >
           {change}
+          {unit === '%' ? ' pp' : ''}
         </span>
       </div>
     </div>

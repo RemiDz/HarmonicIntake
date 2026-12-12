@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useRef } from 'react';
+import { useClipboard } from '@/hooks/useClipboard';
 import { Card } from '@/components/ui/Card';
 import { Copy, Check } from 'lucide-react';
 
@@ -49,15 +49,7 @@ const HASHTAG_SETS: HashtagSet[] = [
 ];
 
 export default function PromoHashtags() {
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout>>();
-
-  const handleCopy = useCallback((id: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => setCopiedId(null), 2000);
-  }, []);
+  const { copy, copiedText, failedText } = useClipboard();
 
   return (
     <div>
@@ -76,12 +68,12 @@ export default function PromoHashtags() {
                 {set.label}
               </span>
               <button
-                onClick={() => handleCopy(set.id, set.tags)}
+                onClick={() => copy(set.tags)}
                 className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-mono
                   bg-bg-surface border border-border hover:border-border-hover
                   text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
               >
-                {copiedId === set.id ? (
+                {copiedText === set.tags ? (
                   <>
                     <Check size={12} className="text-success" />
                     <span className="text-success">Copied!</span>
@@ -97,6 +89,9 @@ export default function PromoHashtags() {
             <p className="text-sm text-text-secondary leading-relaxed break-words">
               {set.tags}
             </p>
+            {failedText === set.tags && (
+              <p role="alert" className="text-sm text-error">Copy failed. Select and copy the text manually.</p>
+            )}
           </Card>
         ))}
       </div>

@@ -22,14 +22,13 @@ export const viewport: Viewport = {
   themeColor: '#050c15',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
 };
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://sonarus.app'),
   title: 'Harmonic Intake — Vocal Frequency Analysis for Practitioners',
   description:
-    'Discover your unique frequency profile in 15 seconds. Real-time vocal analysis with 10 biomarkers, chakra energy mapping, and personalised sound healing guidance. Free, no sign-up, runs in your browser.',
+    'Hum for 15 seconds to see your pitch, overtones and vocal stability. Explore a sample or analyse your voice privately on your device.',
   keywords: [
     'sound healing',
     'frequency analysis',
@@ -57,7 +56,7 @@ export const metadata: Metadata = {
         url: '/og-image.png',
         width: 1200,
         height: 630,
-        alt: 'Harmonic Intake — Discover your frequency',
+        alt: 'Harmonic Intake — Your voice, visualised',
       },
     ],
   },
@@ -75,10 +74,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${cormorant.variable} ${dmMono.variable}`}>
       <head>
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-        <link rel="apple-touch-icon" href="/icon.svg" />
+        <link rel="apple-touch-icon" href="/icon-192.png" />
         {/* Privacy-friendly analytics by Plausible */}
         <script async src="https://plausible.io/js/pa-jkh6mkwKLYqOqPJI94FIA.js"></script>
-        <script dangerouslySetInnerHTML={{ __html: `window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};plausible.init()` }} />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};plausible.init()`,
+          }}
+        />
       </head>
       <body>
         {children}

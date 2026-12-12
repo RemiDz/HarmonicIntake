@@ -65,7 +65,7 @@ export function getSpectralFlatness(
     // Convert dB to linear POWER (10^(dB/10)) — spectral flatness (Wiener entropy)
     // is defined on the power spectrum: gm(power) / am(power)
     const power = Math.pow(10, frequencyData[i] / 10);
-    if (power <= 0) continue;
+    // Silent bins (-Infinity dB) still count towards both means.
     logSum += Math.log(power + 1e-10);
     linSum += power;
     count++;

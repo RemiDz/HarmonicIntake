@@ -19,7 +19,7 @@ export function extractOvertones(
 
   const binResolution = sampleRate / fftSize;
   const fundamentalBin = Math.round(fundamental / binResolution);
-  const fundamentalDb = freqData[fundamentalBin] || -100;
+  const fundamentalDb = freqData[fundamentalBin];
 
   const overtones: Overtone[] = [];
 
@@ -27,7 +27,7 @@ export function extractOvertones(
     const harmonicFreq = fundamental * h;
     const bin = Math.round(harmonicFreq / binResolution);
 
-    if (bin >= freqData.length) {
+    if (!Number.isFinite(fundamentalDb) || !Number.isFinite(freqData[bin])) {
       overtones.push({ harmonic: h, freq: harmonicFreq, amplitude: 0, db: -100 });
       continue;
     }

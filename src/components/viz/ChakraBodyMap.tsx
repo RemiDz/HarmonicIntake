@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { ChakraScore } from '@/lib/types';
 
@@ -10,29 +10,6 @@ interface ChakraBodyMapProps {
 }
 
 const STAGGER = 0.12;
-
-/** Counts from 0 → value over 600ms with ease-out, starting after delay ms */
-function CountingScore({ value, delay }: { value: number; delay: number }) {
-  const [display, setDisplay] = useState(0);
-
-  useEffect(() => {
-    const duration = 600;
-    const timeout = setTimeout(() => {
-      const start = performance.now();
-      let raf: number;
-      const tick = (now: number) => {
-        const t = Math.min((now - start) / duration, 1);
-        const eased = 1 - Math.pow(1 - t, 3);
-        setDisplay(Math.round(value * eased));
-        if (t < 1) raf = requestAnimationFrame(tick);
-      };
-      raf = requestAnimationFrame(tick);
-    }, delay);
-    return () => clearTimeout(timeout);
-  }, [value, delay]);
-
-  return <>{display}%</>;
-}
 
 /** Map score (0-100) to opacity */
 function scoreToOpacity(score: number): number {
@@ -57,7 +34,11 @@ export function ChakraBodyMap({ scores, dominantName }: ChakraBodyMapProps) {
   const reversed = [...scores].map((s, i) => ({ ...s, origIdx: i })).reverse();
 
   return (
-    <div className="relative mx-auto w-full max-w-[340px]" role="img" aria-label="Chakra energy centres">
+    <div
+      className="relative mx-auto w-full max-w-[340px]"
+      role="group"
+      aria-label="Chakra energy centres"
+    >
       {/* Spine line connecting circle centres */}
       <div
         className="absolute w-px"
@@ -87,12 +68,13 @@ export function ChakraBodyMap({ scores, dominantName }: ChakraBodyMapProps) {
             >
               {/* Clickable row */}
               <button
-                className="flex w-full items-center rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-bg-mid/50"
+                className="flex min-h-11 w-full items-center rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-bg-mid/50"
+                aria-expanded={isExpanded}
                 onClick={() => setExpanded(isExpanded ? null : score.name)}
               >
                 {/* Score — left */}
-                <span className="w-14 pr-3 text-right font-mono text-[11px] text-text-secondary">
-                  <CountingScore value={score.score} delay={delay * 1000} />
+                <span className="w-14 pr-3 text-right font-mono text-[13px] text-text-secondary">
+                  {score.score}%
                 </span>
 
                 {/* Circle */}
@@ -109,28 +91,26 @@ export function ChakraBodyMap({ scores, dominantName }: ChakraBodyMapProps) {
                 />
 
                 {/* Name + label — right */}
-                <span className="flex-1 pl-3 font-mono text-[10px] text-text-muted">
+                <span className="flex-1 pl-3 font-mono text-[13px] text-text-muted">
                   {score.name}
                 </span>
-                <span className="pr-1 font-mono text-[9px] text-text-dim">
-                  {score.label}
-                </span>
+                <span className="pr-1 font-mono text-xs text-text-dim">{score.label}</span>
               </button>
 
               {/* Expandable detail */}
               <AnimatePresence>
                 {isExpanded && (
                   <motion.div
-                    className="ml-[3.5rem] mr-2 mt-1 mb-2 overflow-hidden rounded-lg border border-border/50 bg-bg-mid/40 px-3 py-2.5"
+                    className="ml-2 mr-2 mt-1 mb-2 overflow-hidden rounded-lg border border-border/50 bg-bg-mid/40 px-3 py-2.5"
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
                     transition={{ duration: 0.25, ease: 'easeOut' }}
                   >
-                    <p className="text-[11px] leading-relaxed text-text-secondary">
+                    <p className="text-[13px] leading-relaxed text-text-secondary">
                       {score.description}
                     </p>
-                    <p className="mt-2 text-[10px] text-text-dim">
+                    <p className="mt-2 text-[13px] text-text-dim">
                       <span className="text-text-muted">Suggestion:</span>{' '}
                       {CHAKRA_SUGGESTIONS[score.name] || ''}
                     </p>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { resumeAudio } from '@/lib/audio/recorder';
 
 export interface ToneConfig {
   frequency: number;
@@ -13,178 +14,129 @@ interface TonePlayerState {
   isPlaying: boolean;
   activeId: string | null;
   progress: number;
+  error: string | null;
 }
 
-const FADE_IN = 1;
-const FADE_OUT = 1;
+const IDLE: TonePlayerState = { isPlaying: false, activeId: null, progress: 0, error: null };
 const BINAURAL_OFFSET = 7.83; // Schumann Resonance
 
 export function useTonePlayer() {
-  const [state, setState] = useState<TonePlayerState>({
-    isPlaying: false,
-    activeId: null,
-    progress: 0,
-  });
-
+  const [state, setState] = useState<TonePlayerState>(IDLE);
   const ctxRef = useRef<AudioContext | null>(null);
-  const nodesRef = useRef<{ oscs: OscillatorNode[]; gains: GainNode[] }>({ oscs: [], gains: [] });
-  const rafRef = useRef<number>(0);
-  const startTimeRef = useRef(0);
-  const durationRef = useRef(0);
+  const sessionRef = useRef<AbortController | null>(null);
+  const nodesRef = useRef<{ osc: OscillatorNode; gain: GainNode }[]>([]);
+  const rafRef = useRef(0);
 
-  const getContext = useCallback(() => {
-    if (!ctxRef.current || ctxRef.current.state === 'closed') {
-      ctxRef.current = new AudioContext();
-    }
-    if (ctxRef.current.state === 'suspended') {
-      ctxRef.current.resume();
-    }
-    return ctxRef.current;
-  }, []);
-
-  const stopInternal = useCallback(() => {
+  const silence = useCallback(() => {
+    sessionRef.current?.abort();
+    sessionRef.current = null;
     cancelAnimationFrame(rafRef.current);
-
     const ctx = ctxRef.current;
-    const { oscs, gains } = nodesRef.current;
-
-    if (ctx && gains.length > 0) {
-      const now = ctx.currentTime;
-      // Fade out
-      for (const gain of gains) {
+    const nodes = nodesRef.current;
+    nodesRef.current = [];
+    if (!ctx || ctx.state === 'closed') return;
+    const now = ctx.currentTime;
+    for (const { osc, gain } of nodes) {
+      osc.onended = null;
+      try {
+        // A short fade on manual stop avoids clicks and long overlaps when switching.
         gain.gain.cancelScheduledValues(now);
         gain.gain.setValueAtTime(gain.gain.value, now);
-        gain.gain.linearRampToValueAtTime(0, now + FADE_OUT);
+        gain.gain.linearRampToValueAtTime(0, now + 0.04);
+        osc.stop(now + 0.045);
+      } catch {
+        // Setup may have failed before the oscillator started.
+        osc.disconnect();
       }
-      // Stop oscillators after fade-out
-      setTimeout(() => {
-        for (const osc of oscs) {
-          try { osc.stop(); } catch { /* already stopped */ }
-        }
-      }, FADE_OUT * 1000 + 50);
     }
-
-    nodesRef.current = { oscs: [], gains: [] };
-    setState({ isPlaying: false, activeId: null, progress: 0 });
   }, []);
 
-  const progressLoop = useCallback(() => {
-    const elapsed = (performance.now() - startTimeRef.current) / 1000;
-    const progress = Math.min(elapsed / durationRef.current, 1);
+  const close = useCallback(() => {
+    silence();
+    const ctx = ctxRef.current;
+    ctxRef.current = null;
+    if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {});
+  }, [silence]);
 
-    if (progress >= 1) {
-      stopInternal();
-      return;
-    }
-
-    setState((prev) => ({ ...prev, progress }));
-    rafRef.current = requestAnimationFrame(progressLoop);
-  }, [stopInternal]);
-
-  const play = useCallback(
-    (id: string, config: ToneConfig) => {
-      // Stop any currently playing tone
-      stopInternal();
-
-      const ctx = getContext();
-      const now = ctx.currentTime;
-      const { frequency, duration, binaural = false, waveType = 'sine' } = config;
-
-      const oscs: OscillatorNode[] = [];
-      const gains: GainNode[] = [];
-
-      if (binaural) {
-        // Two oscillators panned L/R for binaural beat
-        const leftOsc = ctx.createOscillator();
-        const rightOsc = ctx.createOscillator();
-        const leftGain = ctx.createGain();
-        const rightGain = ctx.createGain();
-        const leftPan = ctx.createStereoPanner();
-        const rightPan = ctx.createStereoPanner();
-
-        leftOsc.type = waveType;
-        leftOsc.frequency.setValueAtTime(frequency, now);
-        rightOsc.type = waveType;
-        rightOsc.frequency.setValueAtTime(frequency + BINAURAL_OFFSET, now);
-
-        leftPan.pan.setValueAtTime(-1, now);
-        rightPan.pan.setValueAtTime(1, now);
-
-        // Fade in
-        leftGain.gain.setValueAtTime(0, now);
-        leftGain.gain.linearRampToValueAtTime(0.25, now + FADE_IN);
-        rightGain.gain.setValueAtTime(0, now);
-        rightGain.gain.linearRampToValueAtTime(0.25, now + FADE_IN);
-
-        // Schedule fade out
-        const fadeStart = now + duration - FADE_OUT;
-        leftGain.gain.setValueAtTime(0.25, fadeStart);
-        leftGain.gain.linearRampToValueAtTime(0, fadeStart + FADE_OUT);
-        rightGain.gain.setValueAtTime(0.25, fadeStart);
-        rightGain.gain.linearRampToValueAtTime(0, fadeStart + FADE_OUT);
-
-        leftOsc.connect(leftGain).connect(leftPan).connect(ctx.destination);
-        rightOsc.connect(rightGain).connect(rightPan).connect(ctx.destination);
-
-        leftOsc.start(now);
-        rightOsc.start(now);
-        leftOsc.stop(now + duration + 0.1);
-        rightOsc.stop(now + duration + 0.1);
-
-        oscs.push(leftOsc, rightOsc);
-        gains.push(leftGain, rightGain);
-      } else {
-        // Single oscillator
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-
-        osc.type = waveType;
-        osc.frequency.setValueAtTime(frequency, now);
-
-        // Fade in
-        gain.gain.setValueAtTime(0, now);
-        gain.gain.linearRampToValueAtTime(0.3, now + FADE_IN);
-
-        // Schedule fade out
-        const fadeStart = now + duration - FADE_OUT;
-        gain.gain.setValueAtTime(0.3, fadeStart);
-        gain.gain.linearRampToValueAtTime(0, fadeStart + FADE_OUT);
-
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + duration + 0.1);
-
-        oscs.push(osc);
-        gains.push(gain);
-      }
-
-      nodesRef.current = { oscs, gains };
-      durationRef.current = duration;
-      startTimeRef.current = performance.now();
-
-      setState({ isPlaying: true, activeId: id, progress: 0 });
-      rafRef.current = requestAnimationFrame(progressLoop);
-    },
-    [getContext, stopInternal, progressLoop],
-  );
+  useEffect(() => close, [close]);
 
   const stop = useCallback(() => {
-    stopInternal();
-  }, [stopInternal]);
+    silence();
+    setState(IDLE);
+  }, [silence]);
 
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      cancelAnimationFrame(rafRef.current);
-      const { oscs } = nodesRef.current;
-      for (const osc of oscs) {
-        try { osc.stop(); } catch { /* already stopped */ }
+  const play = useCallback(
+    async (id: string, config: ToneConfig) => {
+      silence();
+      const session = new AbortController();
+      sessionRef.current = session;
+      setState({ ...IDLE, activeId: id });
+
+      try {
+        if (!ctxRef.current || ctxRef.current.state === 'closed') {
+          ctxRef.current = new AudioContext();
+        }
+        const ctx = ctxRef.current;
+        if (ctx.state !== 'running') await resumeAudio(ctx, session.signal);
+        if (session.signal.aborted) return;
+        if (ctx.state !== 'running') throw Error('Audio unavailable');
+
+        const { frequency, duration, binaural = false, waveType = 'sine' } = config;
+        const now = ctx.currentTime;
+        const fade = Math.min(1, duration / 2);
+        const volume = binaural ? 0.25 : 0.3;
+
+        const complete = () => {
+          if (sessionRef.current !== session) return;
+          cancelAnimationFrame(rafRef.current);
+          nodesRef.current = [];
+          sessionRef.current = null;
+          setState(IDLE);
+        };
+
+        for (let channel = 0; channel < (binaural ? 2 : 1); channel++) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          nodesRef.current.push({ osc, gain });
+          osc.type = waveType;
+          osc.frequency.setValueAtTime(frequency + channel * BINAURAL_OFFSET, now);
+          osc.connect(gain);
+          if (binaural) {
+            const pan = ctx.createStereoPanner();
+            pan.pan.setValueAtTime(channel === 0 ? -1 : 1, now);
+            gain.connect(pan).connect(ctx.destination);
+          } else {
+            gain.connect(ctx.destination);
+          }
+          gain.gain.setValueAtTime(0, now);
+          gain.gain.linearRampToValueAtTime(volume, now + fade);
+          gain.gain.setValueAtTime(volume, now + duration - fade);
+          gain.gain.linearRampToValueAtTime(0, now + duration);
+          if (channel === 0) osc.onended = complete;
+          osc.start(now);
+          osc.stop(now + duration);
+        }
+
+        // Web Audio time pauses during interruptions. Wall time keeps advancing.
+        const updateProgress = () => {
+          if (sessionRef.current !== session) return;
+          const progress = (ctx.currentTime - now) / duration;
+          if (progress >= 1) return complete();
+          setState({ activeId: id, error: null, isPlaying: true, progress });
+          rafRef.current = requestAnimationFrame(updateProgress);
+        };
+        updateProgress();
+      } catch {
+        if (session.signal.aborted) return;
+        close();
+        setState({
+          ...IDLE,
+          error: 'Audio could not start. Check your sound settings and try again.',
+        });
       }
-      if (ctxRef.current && ctxRef.current.state !== 'closed') {
-        ctxRef.current.close();
-      }
-    };
-  }, []);
+    },
+    [silence, close],
+  );
 
   return { state, play, stop };
 }

@@ -7,9 +7,18 @@ import { Button } from '@/components/ui/Button';
 interface MicPermissionScreenProps {
   onConfirm: () => void;
   error: string | null;
+  pending: boolean;
+  comparing: boolean;
+  onCancel: () => void;
 }
 
-export function MicPermissionScreen({ onConfirm, error }: MicPermissionScreenProps) {
+export function MicPermissionScreen({
+  onConfirm,
+  error,
+  pending,
+  comparing,
+  onCancel,
+}: MicPermissionScreenProps) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-6">
       <motion.div
@@ -34,13 +43,13 @@ export function MicPermissionScreen({ onConfirm, error }: MicPermissionScreenPro
             {/* Denied state */}
             <div className="mb-3 flex items-center justify-center gap-2 text-error">
               <AlertCircle size={16} />
-              <span className="font-mono text-xs tracking-wider uppercase">Access Denied</span>
+              <span className="font-mono text-xs tracking-wider uppercase">Microphone</span>
             </div>
             <h2 className="font-display mb-4 text-2xl font-light text-text-primary">
-              Microphone access was denied
+              Check your microphone
             </h2>
-            <p className="mb-8 text-sm leading-relaxed text-text-secondary">
-              Open your browser settings to allow microphone access, then try again.
+            <p role="alert" className="mb-8 text-sm leading-relaxed text-text-secondary">
+              {error}
             </p>
             <Button onClick={onConfirm} className="w-full">
               Try Again
@@ -53,16 +62,21 @@ export function MicPermissionScreen({ onConfirm, error }: MicPermissionScreenPro
               Microphone Access
             </h2>
             <p className="mb-2 text-sm leading-relaxed text-text-secondary">
-              Harmonic Intake needs your microphone to analyse your voice.
+              {pending
+                ? 'Allow microphone access in your browser to continue.'
+                : 'Enable your mic, breathe in with the circle, then hum as you breathe out.'}
             </p>
             <p className="mb-8 text-xs text-text-muted">
-              Your voice is processed locally — nothing is recorded or sent anywhere.
+              Your audio stays on this device. You can pause for breath during the 15 seconds.
             </p>
-            <Button onClick={onConfirm} className="w-full">
-              Enable Microphone
+            <Button disabled={pending} onClick={onConfirm} className="w-full">
+              {pending ? 'Waiting for permission…' : 'Enable Microphone'}
             </Button>
           </>
         )}
+        <Button onClick={onCancel} variant="ghost" className="mt-3">
+          {comparing ? 'Back to first take' : 'Back to Start'}
+        </Button>
       </motion.div>
     </div>
   );

@@ -155,9 +155,9 @@ describe('buildProfile', () => {
 });
 
 describe('voiceValidation', () => {
-  it('returns pass when voiceRatio >= 0.4 and CV is low', () => {
+  it('returns pass at 25% voiced frames and low CV', () => {
     const profile = buildProfile({
-      readings: Array(60).fill(440),
+      readings: Array(15).fill(440).concat(Array(45).fill(-1)),
       overtoneSnapshots: [],
       frequencyDataSnapshots: [],
       allCycles: [],
@@ -165,16 +165,16 @@ describe('voiceValidation', () => {
       sampleRate: 44100,
       fftSize: 4096,
       frozenWaveform: null,
-      voiceFrames: 50,
+      voiceFrames: 15,
       totalFrames: 60,
     });
     expect(profile.voiceValidation.status).toBe('pass');
-    expect(profile.voiceValidation.voiceRatio).toBeGreaterThan(0.4);
+    expect(profile.voiceValidation.voiceRatio).toBe(0.25);
   });
 
-  it('returns warn when 0.2 <= voiceRatio < 0.4', () => {
+  it.each([6, 14])('returns warn with %i voiced frames out of 60', (voiceFrames) => {
     const profile = buildProfile({
-      readings: Array(20).fill(440).concat(Array(40).fill(-1)),
+      readings: Array(voiceFrames).fill(440).concat(Array(60 - voiceFrames).fill(-1)),
       overtoneSnapshots: [],
       frequencyDataSnapshots: [],
       allCycles: [],
@@ -182,13 +182,13 @@ describe('voiceValidation', () => {
       sampleRate: 44100,
       fftSize: 4096,
       frozenWaveform: null,
-      voiceFrames: 18,
+      voiceFrames,
       totalFrames: 60,
     });
     expect(profile.voiceValidation.status).toBe('warn');
   });
 
-  it('returns fail when voiceRatio < 0.2', () => {
+  it('returns fail below 10% voiced frames', () => {
     const profile = buildProfile({
       readings: Array(5).fill(440).concat(Array(55).fill(-1)),
       overtoneSnapshots: [],
@@ -248,6 +248,15 @@ describe('voiceValidation', () => {
     // CV may also be high here, which would make it fail instead of warn
     // The important thing is it doesn't pass
     expect(profile.voiceValidation.status).not.toBe('pass');
+  });
+
+  it('includes the supported pitch boundaries in range measurements', () => {
+    const profile = buildProfile({
+      readings: [50, ...Array(10).fill(440), 600],
+      overtoneSnapshots: [], frequencyDataSnapshots: [], allCycles: [], rmsHistory: [],
+      sampleRate: 44100, fftSize: 4096, frozenWaveform: null, voiceFrames: 12, totalFrames: 12,
+    });
+    expect(profile.voiceProfile.pitchRange.rangeHz).toBe(550);
   });
 
   it('stores voiceFrames and totalFrames in validation', () => {

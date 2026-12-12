@@ -57,7 +57,14 @@ export function OvertoneSpiral({ overtones, fundamental }: OvertoneSpirallProps)
 
   return (
     <div className="flex flex-col items-center">
-      <svg width="280" height="280" viewBox="0 0 280 280" className="overflow-visible">
+      <svg
+        width="280"
+        height="280"
+        viewBox="0 0 280 280"
+        className="overflow-visible"
+        role="img"
+        aria-label="Relative strengths of the first eight harmonics"
+      >
         {/* Grid rings */}
         {[0.25, 0.5, 0.75, 1.0].map((frac) => (
           <circle
@@ -67,8 +74,8 @@ export function OvertoneSpiral({ overtones, fundamental }: OvertoneSpirallProps)
             r={MIN_R + frac * (MAX_R - MIN_R)}
             fill="none"
             stroke="var(--color-border)"
-            strokeWidth="0.5"
-            opacity="0.3"
+            strokeWidth="1"
+            opacity="0.88"
           />
         ))}
 
@@ -84,8 +91,8 @@ export function OvertoneSpiral({ overtones, fundamental }: OvertoneSpirallProps)
               x2={outer.x}
               y2={outer.y}
               stroke="var(--color-border)"
-              strokeWidth="0.5"
-              opacity="0.2"
+              strokeWidth="1"
+              opacity="0.6"
             />
           );
         })}
@@ -160,7 +167,7 @@ export function OvertoneSpiral({ overtones, fundamental }: OvertoneSpirallProps)
                 y={labelPos.y}
                 textAnchor="middle"
                 dominantBaseline="central"
-                className="fill-text-dim font-mono text-[9px]"
+                className="fill-text-dim font-mono text-[11px]"
               >
                 {HARMONIC_LABELS[i]}
               </text>
@@ -169,7 +176,14 @@ export function OvertoneSpiral({ overtones, fundamental }: OvertoneSpirallProps)
         })}
 
         {/* Center circle */}
-        <circle cx={CX} cy={CY} r={MIN_R - 2} fill="var(--color-bg-card)" stroke="var(--color-border)" strokeWidth="1" />
+        <circle
+          cx={CX}
+          cy={CY}
+          r={MIN_R - 2}
+          fill="var(--color-bg-card)"
+          stroke="var(--color-border)"
+          strokeWidth="1"
+        />
         <text
           x={CX}
           y={CY - 4}
@@ -178,12 +192,7 @@ export function OvertoneSpiral({ overtones, fundamental }: OvertoneSpirallProps)
         >
           {Math.round(fundamental)}
         </text>
-        <text
-          x={CX}
-          y={CY + 8}
-          textAnchor="middle"
-          className="fill-text-dim font-mono text-[8px]"
-        >
+        <text x={CX} y={CY + 8} textAnchor="middle" className="fill-text-dim font-mono text-[9px]">
           Hz
         </text>
       </svg>

@@ -62,6 +62,13 @@ export default function VoiceWaveform({
 
     ctx.clearRect(0, 0, W, H);
 
+    let snapshotScale = 1;
+    if (mode === 'result' && timeDomainData) {
+      let peak = 0;
+      for (const sample of timeDomainData) peak = Math.max(peak, Math.abs(sample));
+      snapshotScale = 1 / Math.max(peak, 0.0001);
+    }
+
     for (let line = 0; line < LINE_COUNT; line++) {
       const lineT = line / (LINE_COUNT - 1); // 0 to 1
 
@@ -103,10 +110,12 @@ export default function VoiceWaveform({
         // Normalise the combined sines (peak sum ≈ 1.5) to [-1, 1]
         y /= 1.5;
 
-        // Mix in real audio data during recording
-        if (timeDomainData && timeDomainData.length > 0 && mode === 'recording') {
-          const idx = Math.floor(t * (timeDomainData.length - 1));
-          y += (timeDomainData[idx] || 0) * 1.5;
+        // Use the live or frozen signal in the original layered waveform.
+        if (timeDomainData?.length && mode !== 'idle') {
+          const samples =
+            mode === 'result' ? Math.min(timeDomainData.length, 1024) : timeDomainData.length;
+          const sample = timeDomainData[Math.floor(t * (samples - 1))];
+          y = mode === 'result' ? y * 0.5 + sample * snapshotScale * 0.5 : y + sample * 1.5;
         }
 
         // Clamp to [-1, 1] so peaks never exceed canvas bounds

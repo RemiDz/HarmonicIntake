@@ -19,34 +19,28 @@ export function LiveScreen({ data, onStop, duration = 15 }: LiveScreenProps) {
   const strokeDashoffset = circumference * progress;
   const timerColor = data.currentChakra?.color || 'var(--color-accent-primary)';
 
-  // DEBUG — remove after verifying the countdown ring animates correctly
-  if (Math.round(data.elapsed) !== Math.round(data.elapsed - 0.016)) {
-    // Log roughly once per second
-    if (data.elapsed > 0 && data.elapsed % 1 < 0.05) {
-      console.log('[Timer Ring]', {
-        r: 28,
-        circumference: circumference.toFixed(2),
-        strokeDasharray: circumference.toFixed(2),
-        strokeDashoffset: strokeDashoffset.toFixed(2),
-        elapsed: data.elapsed.toFixed(2),
-        progress: progress.toFixed(3),
-      });
-    }
-  }
-
   return (
     <motion.div
-      className="flex min-h-screen flex-col items-center px-6 py-8"
-      initial={{ opacity: 0 }}
+      className="flex min-h-screen flex-col items-center px-6 py-5"
+      initial={false}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3 }}
     >
-      <div className="w-full max-w-[420px] space-y-6">
+      <div className="w-full max-w-[420px] space-y-5">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="animate-pulse-dot h-2.5 w-2.5 rounded-full bg-error" />
-            <span className="font-mono text-xs text-text-secondary">Listening</span>
+            <span
+              className={
+                data.elapsed < 2.2
+                  ? 'font-display text-3xl text-success'
+                  : 'font-mono text-xs text-text-secondary'
+              }
+              role="status"
+            >
+              {data.elapsed < 2.2 ? 'Now hum' : 'Listening'}
+            </span>
           </div>
 
           {/* Circular timer — colour matches dominant chakra */}
@@ -99,14 +93,14 @@ export function LiveScreen({ data, onStop, duration = 15 }: LiveScreenProps) {
               {data.liveVoiceStatus === 'voice-detected'
                 ? 'Voice detected'
                 : data.liveVoiceStatus === 'low-volume'
-                  ? 'Speak closer to mic'
+                  ? 'Move a little closer'
                   : data.liveVoiceStatus === 'noise'
                     ? 'Background noise'
-                    : 'Waiting for voice\u2026'}
+                    : 'Hum when ready'}
             </span>
           </div>
           <span className="font-mono text-[10px] text-text-muted">
-            Clarity: {data.voiceClarity}%
+            Detected {data.voiceClarity}%
           </span>
         </div>
 
@@ -116,16 +110,18 @@ export function LiveScreen({ data, onStop, duration = 15 }: LiveScreenProps) {
           rmsEnergy={data.rmsEnergy}
           chakraColor={data.currentChakra?.color || '#4FA8D6'}
           mode="recording"
-          height={220}
+          height={200}
         />
 
         {/* Frequency + Note */}
         <div className="text-center">
           <p className="font-mono text-5xl font-medium text-text-primary">
-            {data.currentHz > 0 ? `${data.currentHz}` : '\u2014'}
+            {data.liveVoiceStatus === 'voice-detected' && data.currentHz > 0
+              ? data.currentHz.toFixed(1)
+              : '\u2014'}
             <span className="ml-1 text-xl text-text-muted">Hz</span>
           </p>
-          {data.currentNote && (
+          {data.liveVoiceStatus === 'voice-detected' && data.currentNote && (
             <p className="mt-1 font-mono text-sm text-text-secondary">
               {data.currentNote.note}
               {data.currentNote.octave}
@@ -146,7 +142,7 @@ export function LiveScreen({ data, onStop, duration = 15 }: LiveScreenProps) {
         </div>
 
         {/* Chakra badge */}
-        {data.currentChakra && (
+        {data.liveVoiceStatus === 'voice-detected' && data.currentChakra && (
           <div className="flex justify-center">
             <Badge label={`${data.currentChakra.name} Chakra`} color={data.currentChakra.color} />
           </div>

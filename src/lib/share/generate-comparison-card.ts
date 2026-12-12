@@ -1,59 +1,78 @@
 import type { FrequencyProfile } from '@/lib/types';
+import { escapeHtml, formatNote, exportCard } from '@/lib/share/export-image';
 
-function escapeHtml(str: string): string {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// Frequency and HNR are reported to tenths. Round subtraction before comparing thresholds.
+function difference(before: number, after: number): number {
+  return Math.round((after - before) * 10) / 10;
 }
 
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function deltaStr(a: number, b: number, unit: string, decimals = 0): string {
-  const diff = b - a;
-  const rounded = decimals > 0 ? diff.toFixed(decimals) : Math.round(diff).toString();
-  const sign = diff > 0 ? '+' : '';
-  const color = diff > 0.5 ? '#5ABF7B' : diff < -0.5 ? '#F0913A' : '#507090';
-  return `<span style="color:${color};font-size:20px;">${sign}${rounded}${unit}</span>`;
-}
-
-function generateChangeSummary(before: FrequencyProfile, after: FrequencyProfile): string[] {
+export function generateChangeSummary(before: FrequencyProfile, after: FrequencyProfile): string[] {
   const lines: string[] = [];
 
-  const stabBefore = Math.round(before.stability * 100);
-  const stabAfter = Math.round(after.stability * 100);
-  if (Math.abs(stabAfter - stabBefore) > 2) {
-    const word = stabAfter > stabBefore + 1 ? 'increased' : stabAfter < stabBefore - 1 ? 'decreased' : 'stayed steady';
-    lines.push(`Stability ${word} from ${stabBefore}% to ${stabAfter}%.`);
-  }
+  const addChange = (label: string, a: number, b: number, unit: string, threshold: number) => {
+    if (Math.abs(difference(a, b)) > threshold) {
+      const direction = b > a ? 'increased' : 'decreased';
+      lines.push(`${label} ${direction} from ${a}${unit} to ${b}${unit}.`);
+    }
+  };
 
-  if (Math.abs(after.richness - before.richness) > 3) {
-    const word = after.richness > before.richness + 1 ? 'increased' : after.richness < before.richness - 1 ? 'decreased' : 'stayed steady';
-    lines.push(`Overtone richness ${word} from ${before.richness}% to ${after.richness}%.`);
-  }
-
-  const hnrBefore = Math.round(before.voiceProfile.hnr);
-  const hnrAfter = Math.round(after.voiceProfile.hnr);
-  if (Math.abs(hnrAfter - hnrBefore) > 2) {
-    const word = hnrAfter > hnrBefore + 1 ? 'increased' : hnrAfter < hnrBefore - 1 ? 'decreased' : 'stayed steady';
-    lines.push(`Vocal clarity ${word} from ${hnrBefore} dB to ${hnrAfter} dB.`);
-  }
+  addChange(
+    'Stability',
+    Math.round(before.stability * 100),
+    Math.round(after.stability * 100),
+    '%',
+    2,
+  );
+  addChange('Overtone richness', before.richness, after.richness, '%', 3);
+  addChange('Harmonic clarity', before.voiceProfile.hnr, after.voiceProfile.hnr, ' dB', 2);
 
   if (before.dominantChakra.name !== after.dominantChakra.name) {
-    lines.push(`Dominant chakra shifted from ${before.dominantChakra.name} to ${after.dominantChakra.name}.`);
+    lines.push(
+      `The top symbolic chakra score shifted from ${before.dominantChakra.name} to ${after.dominantChakra.name}.`,
+    );
+  }
+
+  if (Math.abs(difference(before.fundamental, after.fundamental)) > 5) {
+    lines.push(
+      `Fundamental frequency moved from ${before.fundamental} Hz to ${after.fundamental} Hz.`,
+    );
+  }
+
+  if (before.voiceValidation && after.voiceValidation) {
+    addChange(
+      'Voice detection',
+      Math.round(before.voiceValidation.voiceRatio * 100),
+      Math.round(after.voiceValidation.voiceRatio * 100),
+      '%',
+      5,
+    );
   }
 
   if (lines.length === 0) {
     lines.push('Your voice profile remained consistent between recordings.');
   }
-
   return lines;
+}
+
+function comparisonRow(label: string, before: string, after: string, change = '→'): string {
+  return `
+  <div style="display:flex;align-items:center;text-align:center;background:#0d1e30;border:1px solid #1a354e;border-radius:20px;padding:20px 30px;margin-bottom:12px;">
+    <div style="width:220px;text-align:left;font-size:25px;color:#bfd3e4;">${label}</div>
+    <div style="width:250px;font-size:32px;">${before}</div>
+    <div style="flex:1;font-family:monospace;font-size:21px;color:#95ceea;">${change}</div>
+    <div style="width:250px;font-size:32px;">${after}</div>
+  </div>`;
+}
+
+function metricRow(label: string, before: number, after: number, unit: string): string {
+  const delta = difference(before, after);
+  const deltaUnit = unit === '%' ? ' pp' : unit;
+  return comparisonRow(
+    label,
+    `${before}${unit}`,
+    `${after}${unit}`,
+    `${delta > 0 ? '+' : ''}${delta}${deltaUnit}`,
+  );
 }
 
 function buildComparisonCardHTML(before: FrequencyProfile, after: FrequencyProfile): string {
@@ -63,115 +82,57 @@ function buildComparisonCardHTML(before: FrequencyProfile, after: FrequencyProfi
     year: 'numeric',
   });
 
-  const changes = generateChangeSummary(before, after);
-  const summaryHtml = changes.map((l) => `<div style="margin-bottom:8px;">&#x25C6; ${escapeHtml(l)}</div>`).join('');
+  const summaryHtml = generateChangeSummary(before, after)
+    .map(
+      (line) =>
+        `<div style="margin-top:8px;"><span style="color:#70c1e8;">◆</span> ${escapeHtml(line)}</div>`,
+    )
+    .join('');
 
-  const stabBefore = Math.round(before.stability * 100);
-  const stabAfter = Math.round(after.stability * 100);
-  const hnrBefore = Math.round(before.voiceProfile.hnr);
-  const hnrAfter = Math.round(after.voiceProfile.hnr);
+  const chakra = ({ dominantChakra }: FrequencyProfile) =>
+    `<span style="color:${dominantChakra.color};">●</span> ${escapeHtml(dominantChakra.name)}`;
 
   return `
-<div style="width:1080px;height:1350px;background:linear-gradient(180deg,#050c15 0%,#091623 40%,#0d1e30 100%);color:#d8e8f5;font-family:'Cormorant Garamond',Georgia,serif;padding:72px 64px;box-sizing:border-box;position:relative;">
+<div style="width:1080px;height:1350px;background:linear-gradient(180deg,#050c15 0%,#091623 100%);color:#d8e8f5;font-family:Georgia,serif;line-height:1.25;padding:56px 64px;box-sizing:border-box;position:relative;">
 
-  <!-- Header -->
-  <div style="text-align:center;margin-bottom:40px;">
-    <div style="font-family:'DM Mono',monospace;font-size:18px;letter-spacing:4px;text-transform:uppercase;color:#4FA8D6;margin-bottom:12px;">&#10022; Harmonic Intake</div>
-    <div style="font-size:44px;font-weight:300;">My Voice Journey</div>
-    <div style="font-family:'DM Mono',monospace;font-size:16px;color:#507090;margin-top:8px;">${escapeHtml(date)}</div>
+  <div style="text-align:center;margin-bottom:36px;">
+    <div style="font-family:monospace;font-size:20px;letter-spacing:4px;text-transform:uppercase;color:#70c1e8;margin-bottom:12px;">✦ Harmonic Intake</div>
+    <div style="font-size:52px;">My Voice Journey</div>
+    <div style="font-family:monospace;font-size:20px;color:#99b4ca;margin-top:8px;">${escapeHtml(date)}</div>
   </div>
 
-  <!-- Column headers -->
-  <div style="display:flex;gap:24px;margin-bottom:16px;">
-    <div style="flex:1;"></div>
-    <div style="width:280px;text-align:center;font-family:'DM Mono',monospace;font-size:16px;letter-spacing:3px;text-transform:uppercase;color:#507090;">Before</div>
-    <div style="width:100px;"></div>
-    <div style="width:280px;text-align:center;font-family:'DM Mono',monospace;font-size:16px;letter-spacing:3px;text-transform:uppercase;color:#507090;">After</div>
+  <div style="display:flex;padding:0 31px;margin-bottom:16px;text-align:center;font-family:monospace;font-size:18px;letter-spacing:3px;text-transform:uppercase;color:#70c1e8;">
+    <div style="width:220px;"></div>
+    <div style="width:250px;">First take</div>
+    <div style="flex:1;">Change</div>
+    <div style="width:250px;">Second take</div>
   </div>
 
-  <!-- Fundamental -->
-  <div style="display:flex;align-items:center;gap:24px;background:rgba(13,30,48,0.6);border:1px solid #162535;border-radius:20px;padding:28px 32px;margin-bottom:16px;">
-    <div style="flex:1;font-size:22px;color:#8aa5bb;">Fundamental</div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-family:'DM Mono',monospace;font-size:36px;">${before.fundamental} Hz</div>
-    </div>
-    <div style="width:100px;text-align:center;">
-      ${deltaStr(before.fundamental, after.fundamental, ' Hz')}
-    </div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-family:'DM Mono',monospace;font-size:36px;">${after.fundamental} Hz</div>
-    </div>
+  ${metricRow('Fundamental', before.fundamental, after.fundamental, ' Hz')}
+  ${comparisonRow('Note', formatNote(before.noteInfo), formatNote(after.noteInfo))}
+  ${metricRow('Stability', Math.round(before.stability * 100), Math.round(after.stability * 100), '%')}
+  ${metricRow('Harmonic clarity', before.voiceProfile.hnr, after.voiceProfile.hnr, ' dB')}
+  ${metricRow('Richness', before.richness, after.richness, '%')}
+  ${
+    before.voiceValidation && after.voiceValidation
+      ? metricRow(
+          'Voice detection',
+          Math.round(before.voiceValidation.voiceRatio * 100),
+          Math.round(after.voiceValidation.voiceRatio * 100),
+          '%',
+        )
+      : ''
+  }
+  ${comparisonRow('Symbolic chakra', chakra(before), chakra(after))}
+  <div style="font-family:monospace;font-size:18px;color:#99b4ca;text-align:right;">Harmonic clarity = HNR · pp = percentage points</div>
+
+  <div style="margin-top:28px;padding:0 30px;">
+    <div style="font-family:monospace;font-size:18px;letter-spacing:3px;text-transform:uppercase;color:#70c1e8;margin-bottom:16px;">Change Summary</div>
+    <div style="font-size:24px;line-height:1.25;color:#c4d6e5;">${summaryHtml}</div>
   </div>
 
-  <!-- Note -->
-  <div style="display:flex;align-items:center;gap:24px;background:rgba(13,30,48,0.6);border:1px solid #162535;border-radius:20px;padding:28px 32px;margin-bottom:16px;">
-    <div style="flex:1;font-size:22px;color:#8aa5bb;">Note</div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-size:40px;font-weight:600;color:${before.dominantChakra.color};">${escapeHtml(before.noteInfo.note)}${before.noteInfo.octave}</div>
-    </div>
-    <div style="width:100px;text-align:center;">
-      <span style="font-family:'DM Mono',monospace;font-size:18px;color:#507090;">&#8594;</span>
-    </div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-size:40px;font-weight:600;color:${after.dominantChakra.color};">${escapeHtml(after.noteInfo.note)}${after.noteInfo.octave}</div>
-    </div>
-  </div>
-
-  <!-- Stability -->
-  <div style="display:flex;align-items:center;gap:24px;background:rgba(13,30,48,0.6);border:1px solid #162535;border-radius:20px;padding:28px 32px;margin-bottom:16px;">
-    <div style="flex:1;font-size:22px;color:#8aa5bb;">Stability</div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-family:'DM Mono',monospace;font-size:36px;">${stabBefore}%</div>
-    </div>
-    <div style="width:100px;text-align:center;">
-      ${deltaStr(stabBefore, stabAfter, '%')}
-    </div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-family:'DM Mono',monospace;font-size:36px;">${stabAfter}%</div>
-    </div>
-  </div>
-
-  <!-- Clarity (HNR) -->
-  <div style="display:flex;align-items:center;gap:24px;background:rgba(13,30,48,0.6);border:1px solid #162535;border-radius:20px;padding:28px 32px;margin-bottom:16px;">
-    <div style="flex:1;font-size:22px;color:#8aa5bb;">Clarity</div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-family:'DM Mono',monospace;font-size:36px;">${hnrBefore} dB</div>
-    </div>
-    <div style="width:100px;text-align:center;">
-      ${deltaStr(hnrBefore, hnrAfter, ' dB')}
-    </div>
-    <div style="width:280px;text-align:center;">
-      <div style="font-family:'DM Mono',monospace;font-size:36px;">${hnrAfter} dB</div>
-    </div>
-  </div>
-
-  <!-- Dominant Chakra -->
-  <div style="display:flex;align-items:center;gap:24px;background:rgba(13,30,48,0.6);border:1px solid #162535;border-radius:20px;padding:28px 32px;margin-bottom:24px;">
-    <div style="flex:1;font-size:22px;color:#8aa5bb;">Chakra</div>
-    <div style="width:280px;text-align:center;display:flex;align-items:center;justify-content:center;gap:10px;">
-      <div style="width:14px;height:14px;border-radius:50%;background:${before.dominantChakra.color};"></div>
-      <span style="font-size:26px;">${escapeHtml(before.dominantChakra.name)}</span>
-    </div>
-    <div style="width:100px;text-align:center;">
-      <span style="font-family:'DM Mono',monospace;font-size:18px;color:#507090;">&#8594;</span>
-    </div>
-    <div style="width:280px;text-align:center;display:flex;align-items:center;justify-content:center;gap:10px;">
-      <div style="width:14px;height:14px;border-radius:50%;background:${after.dominantChakra.color};box-shadow:0 0 8px ${after.dominantChakra.color};"></div>
-      <span style="font-size:26px;">${escapeHtml(after.dominantChakra.name)}</span>
-    </div>
-  </div>
-
-  <!-- Change Summary -->
-  <div style="background:rgba(13,30,48,0.4);border:1px solid #162535;border-radius:20px;padding:28px 32px;margin-bottom:24px;">
-    <div style="font-family:'DM Mono',monospace;font-size:14px;letter-spacing:3px;text-transform:uppercase;color:#507090;margin-bottom:16px;">Change Summary</div>
-    <div style="font-size:20px;line-height:1.7;color:#8aa5bb;">
-      ${summaryHtml}
-    </div>
-  </div>
-
-  <!-- Footer -->
-  <div style="position:absolute;bottom:52px;left:64px;right:64px;text-align:center;border-top:1px solid #162535;padding-top:20px;">
-    <div style="font-family:'DM Mono',monospace;font-size:16px;letter-spacing:4px;text-transform:uppercase;color:#3a5570;">sonarus.app</div>
+  <div style="position:absolute;bottom:40px;left:64px;right:64px;text-align:center;border-top:1px solid #1a354e;padding-top:18px;">
+    <div style="font-family:monospace;font-size:18px;letter-spacing:4px;text-transform:uppercase;color:#70c1e8;">sonarus.app</div>
   </div>
 
 </div>`;
@@ -182,49 +143,10 @@ export async function generateComparisonCard(
   after: FrequencyProfile,
   options?: { forceDownload?: boolean },
 ): Promise<void> {
-  const html2canvas = (await import('html2canvas')).default;
-
-  const container = document.createElement('div');
-  container.style.position = 'absolute';
-  container.style.left = '-9999px';
-  container.style.top = '0';
-  container.innerHTML = buildComparisonCardHTML(before, after);
-  document.body.appendChild(container);
-
-  try {
-    const canvas = await html2canvas(container.firstElementChild as HTMLElement, {
-      width: 1080,
-      height: 1350,
-      scale: 1,
-      backgroundColor: '#050c15',
-      useCORS: true,
-      logging: false,
-    });
-
-    const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(resolve, 'image/png');
-    });
-
-    if (!blob) return;
-
-    // Try native Web Share API on mobile (unless forceDownload)
-    if (!options?.forceDownload && navigator.share && navigator.canShare) {
-      const file = new File([blob], 'voice-comparison.png', { type: 'image/png' });
-      const shareData = { files: [file], title: 'My Voice Journey' };
-
-      if (navigator.canShare(shareData)) {
-        try {
-          await navigator.share(shareData);
-          return;
-        } catch {
-          // User cancelled or share failed — fall through to download
-        }
-      }
-    }
-
-    // Fallback: download
-    downloadBlob(blob, 'voice-comparison.png');
-  } finally {
-    document.body.removeChild(container);
-  }
+  await exportCard(
+    buildComparisonCardHTML(before, after),
+    'voice-comparison.png',
+    'My Voice Journey',
+    options?.forceDownload,
+  );
 }

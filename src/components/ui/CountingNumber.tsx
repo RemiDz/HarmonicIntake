@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 
 interface CountingNumberProps {
   /** Target value to count up to */
@@ -30,16 +30,15 @@ export function CountingNumber({
   prefix = '',
 }: CountingNumberProps) {
   const [display, setDisplay] = useState(0);
-  const hasAnimated = useRef(false);
 
   useEffect(() => {
-    // Only animate once on mount
-    if (hasAnimated.current) return;
-    hasAnimated.current = true;
-
+    if (duration <= 0 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setDisplay(value);
+      return;
+    }
+    let raf = 0;
     const timeout = setTimeout(() => {
       const start = performance.now();
-      let raf: number;
       const tick = (now: number) => {
         const t = Math.min((now - start) / duration, 1);
         const eased = easeOutCubic(t);
@@ -53,7 +52,10 @@ export function CountingNumber({
       raf = requestAnimationFrame(tick);
     }, delay);
 
-    return () => clearTimeout(timeout);
+    return () => {
+      clearTimeout(timeout);
+      cancelAnimationFrame(raf);
+    };
   }, [value, delay, duration]);
 
   const formatted = decimals > 0 ? display.toFixed(decimals) : Math.round(display).toString();

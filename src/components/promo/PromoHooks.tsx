@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useCallback, useRef, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
+import { useClipboard } from '@/hooks/useClipboard';
 import { Card } from '@/components/ui/Card';
 import { Copy, Check, Shuffle } from 'lucide-react';
 
@@ -53,8 +54,7 @@ interface PromoHooksProps {
 
 export default function PromoHooks({ selectedHook, onSelectHook }: PromoHooksProps) {
   const [activeCategory, setActiveCategory] = useState<Category | 'All'>('All');
-  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const { copy, copiedText, failedText } = useClipboard();
 
   const filtered = useMemo(
     () =>
@@ -63,13 +63,6 @@ export default function PromoHooks({ selectedHook, onSelectHook }: PromoHooksPro
         : HOOKS.filter((h) => h.category === activeCategory),
     [activeCategory],
   );
-
-  const handleCopy = useCallback((idx: number, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedIdx(idx);
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => setCopiedIdx(null), 2000);
-  }, []);
 
   const handleShuffle = useCallback(() => {
     const random = HOOKS[Math.floor(Math.random() * HOOKS.length)];
@@ -125,7 +118,7 @@ export default function PromoHooks({ selectedHook, onSelectHook }: PromoHooksPro
 
       {/* Hook list */}
       <div className="space-y-2">
-        {filtered.map((hook, i) => {
+        {filtered.map((hook) => {
           const globalIdx = HOOKS.indexOf(hook);
           const isSelected = selectedHook === hook.text;
           return (
@@ -142,6 +135,9 @@ export default function PromoHooks({ selectedHook, onSelectHook }: PromoHooksPro
                 <p className="text-sm text-text-primary mt-0.5 leading-relaxed">
                   {hook.text}
                 </p>
+                {failedText === hook.text && (
+                  <p role="alert" className="text-sm text-error">Copy failed. Select and copy the text manually.</p>
+                )}
               </div>
               <div className="flex gap-1.5 shrink-0 pt-2">
                 <button
@@ -155,12 +151,13 @@ export default function PromoHooks({ selectedHook, onSelectHook }: PromoHooksPro
                   {isSelected ? 'Selected' : 'Select'}
                 </button>
                 <button
-                  onClick={() => handleCopy(globalIdx, hook.text)}
+                  onClick={() => copy(hook.text)}
+                  aria-label={copiedText === hook.text ? 'Copied' : 'Copy hook'}
                   className="flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-mono
                     bg-bg-surface border border-border hover:border-border-hover
                     text-text-muted hover:text-text-secondary transition-colors cursor-pointer"
                 >
-                  {copiedIdx === globalIdx ? (
+                  {copiedText === hook.text ? (
                     <Check size={10} className="text-success" />
                   ) : (
                     <Copy size={10} />

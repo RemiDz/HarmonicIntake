@@ -34,33 +34,33 @@ export function PlayableTone({
   const remaining = Math.ceil(duration * (1 - progress));
 
   return (
-    <div className="rounded-xl border border-border bg-bg-card/60 p-3">
+    <div className="rounded-xl border border-border bg-bg-card/60 p-5">
       {/* Header row */}
       <div className="mb-1.5 flex items-start justify-between">
         <div>
-          <p className="text-xs font-medium text-text-primary">{label}</p>
+          <p className="text-base font-medium text-text-primary">{label}</p>
           <p className="font-mono text-sm text-text-secondary">
             {note} — {Math.round(frequency * 10) / 10} Hz
           </p>
         </div>
-        {binaural && (
-          <Headphones size={14} className="mt-0.5 text-text-dim" />
-        )}
+        {binaural && <Headphones size={14} className="mt-0.5 text-text-dim" />}
       </div>
 
       {/* Description */}
-      <p className="mb-3 text-[11px] leading-relaxed text-text-muted">{description}</p>
+      <p className="mb-3 text-sm leading-relaxed text-text-muted">{description}</p>
 
       {/* Play button + progress */}
       <div className="flex items-center gap-3">
         <button
           onClick={isPlaying ? onStop : onPlay}
-          className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors"
+          className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full transition-colors"
           style={{
             backgroundColor: isPlaying ? `${accentColor}30` : `${accentColor}20`,
             color: accentColor,
           }}
-          aria-label={isPlaying ? 'Stop' : 'Play'}
+          aria-label={
+            (isPlaying ? 'Stop ' : 'Play ') + label + ' at ' + frequency.toFixed(1) + ' Hz'
+          }
         >
           {isPlaying ? <Square size={12} /> : <Play size={12} className="ml-0.5" />}
         </button>
@@ -76,16 +76,14 @@ export function PlayableTone({
         </div>
 
         {/* Duration / remaining */}
-        <span className="w-8 text-right font-mono text-[10px] text-text-dim">
+        <span className="w-8 text-right font-mono text-xs text-text-dim">
           {isPlaying ? `${remaining}s` : `${duration}s`}
         </span>
       </div>
 
       {/* Binaural headphones note */}
       {binaural && (
-        <p className="mt-2 text-[9px] text-text-dim">
-          Use headphones for the binaural effect
-        </p>
+        <p className="mt-2 text-xs text-text-dim">Use headphones for the binaural effect</p>
       )}
     </div>
   );

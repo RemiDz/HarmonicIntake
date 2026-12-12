@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 
 interface VoiceValidationFailedProps {
-  voiceRatio: number;
+  comparing: boolean;
   onRetry: () => void;
   onReset: () => void;
 }
@@ -24,11 +24,11 @@ const fadeInUp = {
 const tips = [
   'Try humming louder or using an open \u201Cahhh\u201D sound',
   'Hold your phone closer to your mouth (10\u201315 cm)',
-  'Sustain a steady tone for the full 15 seconds \u2014 \u201Cooommm\u201D works great',
+  'Hum on each out-breath. Pause for breath whenever you need to.',
   'Find a quieter spot away from fans, music, or conversation',
 ];
 
-export function VoiceValidationFailed({ voiceRatio, onRetry, onReset }: VoiceValidationFailedProps) {
+export function VoiceValidationFailed({ comparing, onRetry, onReset }: VoiceValidationFailedProps) {
   return (
     <motion.div
       className="flex min-h-screen flex-col items-center justify-center px-6 py-12"
@@ -55,8 +55,8 @@ export function VoiceValidationFailed({ voiceRatio, onRetry, onReset }: VoiceVal
             We need a bit more voice signal
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-text-secondary">
-            Only {Math.round(voiceRatio * 100)}% of the recording contained a clear vocal signal.
-            Try humming louder or using an open &quot;ahhh&quot; sound, and hold your phone closer to your mouth.
+            We couldn’t measure enough steady pitch. Check your mic and try humming again.
+            {comparing && ' Your first take is still available.'}
           </p>
         </motion.div>
 
@@ -87,7 +87,7 @@ export function VoiceValidationFailed({ voiceRatio, onRetry, onReset }: VoiceVal
           </Button>
           <div className="flex justify-center">
             <Button variant="ghost" onClick={onReset}>
-              Back to Start
+              {comparing ? 'Back to first take' : 'Back to Start'}
             </Button>
           </div>
         </motion.div>

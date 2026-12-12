@@ -8,30 +8,30 @@ import VoiceWaveform from '@/components/viz/VoiceWaveform';
 
 interface IdleScreenProps {
   onStart: () => void;
-  error?: string | null;
+  onSample: () => void;
 }
 
 const steps = [
-  { num: '01', text: 'Hum a comfortable, sustained tone into your device' },
-  { num: '02', text: 'Hold for 15 seconds while we analyse the frequency' },
-  { num: '03', text: 'Receive your personalised Frequency Profile' },
+  { num: '01', text: 'Breathe in when the circle expands' },
+  { num: '02', text: 'Hum as you breathe out. Pause for breath as needed.' },
+  { num: '03', text: 'See your profile after 15 seconds, or end early' },
 ];
 
 const howItWorks = [
   {
     icon: AudioWaveform,
-    title: 'Unique frequency signature',
-    text: 'Your voice carries a one-of-a-kind frequency pattern — like a musical thumbprint.',
+    title: 'Your frequency signature',
+    text: 'See your average pitch, nearest musical note and the overtones in your hum.',
   },
   {
     icon: Activity,
-    title: '10 vocal biomarkers',
+    title: 'Vocal measurements',
     text: 'We analyse jitter, shimmer, harmonics, formants, and more in just 15 seconds.',
   },
   {
     icon: Sparkles,
     title: 'Personalised guidance',
-    text: 'Receive sound healing recommendations matched to your unique voice profile.',
+    text: 'Explore tones based on your pitch and compare a second hum.',
   },
 ];
 
@@ -47,7 +47,7 @@ const fadeInUp = {
   visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: 'easeOut' } },
 };
 
-export function IdleScreen({ onStart, error }: IdleScreenProps) {
+export function IdleScreen({ onStart, onSample }: IdleScreenProps) {
   return (
     <motion.div
       className="flex min-h-screen flex-col items-center justify-center px-6 py-12"
@@ -104,16 +104,6 @@ export function IdleScreen({ onStart, error }: IdleScreenProps) {
           </Card>
         </motion.div>
 
-        {/* Error message */}
-        {error && (
-          <motion.div
-            variants={fadeInUp}
-            className="rounded-xl border border-error/20 bg-error/5 p-3 text-sm text-error"
-          >
-            {error}
-          </motion.div>
-        )}
-
         {/* CTA */}
         <motion.div variants={fadeInUp}>
           <Button onClick={onStart} className="w-full py-4 text-base">
@@ -136,6 +126,12 @@ export function IdleScreen({ onStart, error }: IdleScreenProps) {
               </div>
             ))}
           </div>
+        </motion.div>
+
+        <motion.div variants={fadeInUp}>
+          <Button variant="ghost" onClick={onSample}>
+            View sample profile
+          </Button>
         </motion.div>
 
         {/* Footer */}

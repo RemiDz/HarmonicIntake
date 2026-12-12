@@ -104,17 +104,12 @@ export interface FrequencyProfile {
 export type AppScreen = 'idle' | 'mic-permission' | 'countdown' | 'recording' | 'analysing' | 'complete';
 
 export interface RealTimeData {
+  timeDomainData: Float32Array | null;
   currentHz: number;
   currentNote: NoteInfo | null;
   currentChakra: ChakraInfo | null;
-  stability: number;
-  overtones: Overtone[];
-  spectrumData: number[];
   elapsed: number;
   chakraScores: ChakraScore[];
-  liveHnr: number;
-  liveJitterRelative: number;
-  timeDomainData: Float32Array | null;
   rmsEnergy: number;
   liveVoiceStatus: LiveVoiceStatus;
   voiceClarity: number;          // 0-100 running percentage

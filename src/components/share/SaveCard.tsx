@@ -3,6 +3,7 @@
 import { useRef, useState, useCallback } from 'react';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { renderPNG, savePNG } from '@/lib/share/export-image';
 import { ProfileCard } from './ProfileCard';
 import type { FrequencyProfile } from '@/lib/types';
 
@@ -14,51 +15,19 @@ export function SaveCard({ profile }: SaveCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [generating, setGenerating] = useState(false);
 
+  const [failed, setFailed] = useState(false);
+
   const handleSave = useCallback(async () => {
     if (!cardRef.current || generating) return;
 
     setGenerating(true);
+    setFailed(false);
 
     try {
-      // Dynamic import to keep bundle light
-      const html2canvas = (await import('html2canvas')).default;
-
-      const canvas = await html2canvas(cardRef.current, {
-        scale: 2,
-        backgroundColor: '#050c15',
-        useCORS: true,
-        logging: false,
-      });
-
-      const blob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob(resolve, 'image/png');
-      });
-
-      if (!blob) return;
-
-      // Try Web Share API on mobile first
-      if (navigator.share && navigator.canShare) {
-        const file = new File([blob], 'harmonic-intake-profile.png', { type: 'image/png' });
-        const shareData = { files: [file], title: 'Frequency Profile' };
-
-        if (navigator.canShare(shareData)) {
-          await navigator.share(shareData);
-          setGenerating(false);
-          return;
-        }
-      }
-
-      // Fallback: download the image
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'harmonic-intake-profile.png';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const blob = await renderPNG(cardRef.current);
+      await savePNG(blob, 'harmonic-intake-profile.png', 'Frequency Profile');
     } catch {
-      // If share was cancelled or failed, that's fine
+      setFailed(true);
     } finally {
       setGenerating(false);
     }
@@ -71,6 +40,11 @@ export function SaveCard({ profile }: SaveCardProps) {
         <Download size={16} />
         {generating ? 'Generating...' : 'Save Card'}
       </Button>
+      {failed && (
+        <p role="alert" className="text-sm text-error">
+          Could not save your card. Please try again.
+        </p>
+      )}
     </>
   );
 }

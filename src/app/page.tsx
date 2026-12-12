@@ -1,7 +1,10 @@
 'use client';
 
-import { AnimatePresence, motion } from 'framer-motion';
+import { MotionConfig, motion } from 'framer-motion';
 import { useAudioAnalysis } from '@/hooks/useAudioAnalysis';
+import { useState, useRef, useEffect } from 'react';
+import { buildSampleProfile } from '@/lib/profile/sample';
+import type { FrequencyProfile } from '@/lib/types';
 import { ParticleField } from '@/components/ui/ParticleField';
 import { IdleScreen } from '@/components/screens/IdleScreen';
 import { CountdownScreen } from '@/components/screens/CountdownScreen';
@@ -12,43 +15,6 @@ import { ComparisonScreen } from '@/components/screens/ComparisonScreen';
 import { MicPermissionScreen } from '@/components/screens/MicPermissionScreen';
 import { VoiceValidationFailed } from '@/components/screens/VoiceValidationFailed';
 
-// Transition variants per screen
-const idleVariants = {
-  initial: { opacity: 0, y: 20 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, scale: 0.95, transition: { duration: 0.3 } },
-};
-
-const micPermissionVariants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1, transition: { duration: 0.3 } },
-  exit: { opacity: 0, transition: { duration: 0.2 } },
-};
-
-const countdownVariants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  exit: { opacity: 0, transition: { duration: 0.2 } },
-};
-
-const recordingVariants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1, transition: { duration: 0.4 } },
-  exit: { opacity: 0, transition: { duration: 0.4 } },
-};
-
-const analysingVariants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1, transition: { duration: 0.4 } },
-  exit: { opacity: 0, y: -20, transition: { duration: 0.4 } },
-};
-
-const resultVariants = {
-  initial: { opacity: 0, y: 30 },
-  animate: { opacity: 1, y: 0, transition: { duration: 0.6, ease: 'easeOut' } },
-  exit: { opacity: 0, y: -20, transition: { duration: 0.3 } },
-};
-
 export default function Home() {
   const {
     screen,
@@ -56,142 +22,111 @@ export default function Home() {
     profile,
     previousProfile,
     error,
+    micPending,
     start,
     stop,
     reset,
     retry,
+    cancel,
     beginRecording,
     confirmMicPermission,
     startComparison,
     backToOriginalResults,
   } = useAudioAnalysis();
-
-  // Accent colour for particles
-  const particleAccent =
-    screen === 'recording'
-      ? realTimeData.currentChakra?.color
-      : screen === 'analysing' || screen === 'complete'
-        ? profile?.dominantChakra.color
-        : undefined;
-
-  // Show comparison screen when both profiles exist on the complete screen
-  const showComparison = screen === 'complete' && profile && previousProfile;
-
+  const [sample, setSample] = useState<FrequencyProfile | null>(null);
+  const failed = profile?.voiceValidation.status === 'fail';
+  const view = sample
+    ? 'sample'
+    : screen === 'complete' && previousProfile && !failed
+      ? 'comparison'
+      : screen;
+  const container = useRef<HTMLDivElement>(null);
+  const previousView = useRef(view);
+  useEffect(() => {
+    if (view === previousView.current) return;
+    previousView.current = view;
+    window.scrollTo(0, 0);
+    container.current?.focus({ preventScroll: true });
+  }, [view]);
   return (
     <main className="relative min-h-screen">
       <ParticleField
-        mode={screen}
-        accentColor={particleAccent}
+        mode={sample ? 'complete' : screen}
+        accentColor={
+          screen === 'recording'
+            ? realTimeData.currentChakra?.color
+            : (sample ?? profile)?.dominantChakra.color
+        }
         rmsEnergy={realTimeData.rmsEnergy}
       />
-
-      <AnimatePresence mode="wait">
-        {screen === 'idle' && (
-          <motion.div
-            key="idle"
-            variants={idleVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            transition={{ duration: 0.4, ease: 'easeOut' }}
-          >
-            <IdleScreen onStart={start} error={error} />
-          </motion.div>
-        )}
-
-        {screen === 'mic-permission' && (
-          <motion.div
-            key="mic-permission"
-            variants={micPermissionVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-          >
-            <MicPermissionScreen onConfirm={confirmMicPermission} error={error} />
-          </motion.div>
-        )}
-
-        {screen === 'countdown' && (
-          <motion.div
-            key="countdown"
-            variants={countdownVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            transition={{ duration: 0.2 }}
-          >
-            <CountdownScreen onComplete={beginRecording} />
-          </motion.div>
-        )}
-
-        {screen === 'recording' && (
-          <motion.div
-            key="recording"
-            variants={recordingVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-          >
-            <LiveScreen data={realTimeData} onStop={stop} />
-          </motion.div>
-        )}
-
-        {screen === 'analysing' && profile && (
-          <motion.div
-            key="analysing"
-            variants={analysingVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-          >
+      <MotionConfig reducedMotion="user">
+        <motion.div
+          key={view}
+          ref={container}
+          tabIndex={-1}
+          className="relative outline-none"
+          initial={
+            view === 'idle' || view === 'countdown' || view === 'recording'
+              ? false
+              : { opacity: 0, y: 6 }
+          }
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, ease: 'easeOut' }}
+        >
+          {view === 'idle' && (
+            <IdleScreen onStart={start} onSample={() => setSample(buildSampleProfile())} />
+          )}
+          {sample && (
+            <ResultScreen
+              sample
+              profile={sample}
+              onReset={() => setSample(null)}
+              onCompare={() => {
+                setSample(null);
+                start();
+              }}
+            />
+          )}
+          {view === 'mic-permission' && (
+            <MicPermissionScreen
+              onConfirm={confirmMicPermission}
+              pending={micPending}
+              error={error}
+              comparing={!!previousProfile}
+              onCancel={cancel}
+            />
+          )}
+          {view === 'countdown' && (
+            <CountdownScreen onComplete={beginRecording} onCancel={cancel} />
+          )}
+          {view === 'recording' && <LiveScreen data={realTimeData} onStop={stop} />}
+          {view === 'analysing' && profile && (
             <AnalysingScreen
               frozenWaveform={profile.frozenWaveform}
               chakraColor={profile.dominantChakra.color}
             />
-          </motion.div>
-        )}
-
-        {screen === 'complete' && profile && !showComparison && (
-          <motion.div
-            key="complete"
-            variants={resultVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-          >
-            {profile.voiceValidation.status === 'fail' ? (
+          )}
+          {view === 'complete' &&
+            profile &&
+            (failed ? (
               <VoiceValidationFailed
-                voiceRatio={profile.voiceValidation.voiceRatio}
                 onRetry={retry}
-                onReset={reset}
+                onReset={cancel}
+                comparing={!!previousProfile}
               />
             ) : (
-              <ResultScreen
-                profile={profile}
-                onReset={reset}
-                onCompare={startComparison}
-              />
-            )}
-          </motion.div>
-        )}
-
-        {showComparison && (
-          <motion.div
-            key="comparison"
-            variants={resultVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-          >
+              <ResultScreen profile={profile} onReset={reset} onCompare={startComparison} />
+            ))}
+          {view === 'comparison' && profile && previousProfile && (
             <ComparisonScreen
               before={previousProfile}
               after={profile}
               onReset={reset}
               onBackToResults={backToOriginalResults}
             />
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </motion.div>
+      </MotionConfig>
     </main>
   );
 }

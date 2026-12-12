@@ -2,8 +2,17 @@
 
 import { motion } from 'framer-motion';
 import { useState } from 'react';
-import { RotateCcw, Sparkles, FileText, Share2, Mail, GitCompareArrows } from 'lucide-react';
-import type { FrequencyProfile } from '@/lib/types';
+import {
+  ArrowLeft,
+  Mic,
+  RotateCcw,
+  Sparkles,
+  FileText,
+  Share2,
+  Mail,
+  GitCompareArrows,
+} from 'lucide-react';
+import type { FrequencyProfile, NoteInfo } from '@/lib/types';
 import VoiceWaveform from '@/components/viz/VoiceWaveform';
 import { OvertoneSpiral } from '@/components/viz/OvertoneSpiral';
 import { OvertoneChart } from '@/components/viz/OvertoneChart';
@@ -17,22 +26,21 @@ import { PlayableTone } from '@/components/ui/PlayableTone';
 import { useTonePlayer } from '@/hooks/useTonePlayer';
 import { generateHTMLReport } from '@/lib/share/generate-report';
 import { generateShareCard } from '@/lib/share/generate-card';
-import { formatHumanEmailSubject, formatHumanEmailBody } from '@/lib/profile/humanize';
-import { getToneDescription } from '@/lib/profile/humanize';
 import {
-  getStabilityLabel,
-  getRichnessLabel,
-  getInstrumentSuggestion,
-} from '@/lib/profile/recommendations';
-import {
+  formatHumanEmailSubject,
+  formatHumanEmailBody,
   getJitterDescription,
   getShimmerDescription,
   getHnrDescription,
   getPitchRangeDescription,
+  getHumanInstrumentSuggestion,
+  getToneDescription,
+  getChakraDescription,
 } from '@/lib/profile/humanize';
 
 interface ResultScreenProps {
   profile: FrequencyProfile;
+  sample?: boolean;
   onReset: () => void;
   onCompare: () => void;
 }
@@ -47,41 +55,41 @@ const fadeInUp = {
   visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: 'easeOut' } },
 };
 
-/** Map biomarkers to 0-100 bar positions */
-function getQualityPositions(profile: FrequencyProfile) {
-  const vp = profile.voiceProfile;
-  return {
-    steadiness: Math.max(0, Math.min(100, (1 - vp.jitter.relative / 2) * 100)),
-    projection: Math.max(0, Math.min(100, ((vp.rmsEnergy - 0.01) / 0.12) * 100)),
-    clarity: Math.max(0, Math.min(100, ((vp.hnr - 5) / 40) * 100)),
-    expressiveness: Math.max(0, Math.min(100, (vp.pitchRange.rangeSemitones / 12) * 100)),
-    warmth: Math.max(0, Math.min(100, (Math.abs(vp.spectralSlope) / 0.01) * 100)),
-  };
-}
+const displayNote = ({ note, octave }: NoteInfo) => note.replace('#', '♯') + octave;
 
-export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps) {
+export function ResultScreen({ profile, onReset, onCompare, sample = false }: ResultScreenProps) {
+  const { noteInfo, voiceProfile: vp, voiceValidation } = profile;
   const stabilityPct = Math.round(profile.stability * 100);
-  const vp = profile.voiceProfile;
-  const positions = getQualityPositions(profile);
-  const [generatingCard, setGeneratingCard] = useState(false);
+  const hasCycles = vp.cycleCount >= 3;
+  const slope = vp.spectralSlope * 1000;
   const { state: toneState, play: playTone, stop: stopTone } = useTonePlayer();
-
-  const handleViewReport = () => generateHTMLReport(profile);
-
-  const handleShareCard = async () => {
-    if (generatingCard) return;
-    setGeneratingCard(true);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState('');
+  const runExport = async (action: () => Promise<void> | void) => {
+    if (generating) return;
+    setGenerating(true);
+    setError('');
     try {
-      await generateShareCard(profile);
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to export. Please try again.');
     } finally {
-      setGeneratingCard(false);
+      setGenerating(false);
     }
   };
-
   const handleEmail = () => {
     const subject = encodeURIComponent(formatHumanEmailSubject(profile));
     const body = encodeURIComponent(formatHumanEmailBody(profile));
-    window.open(`mailto:?subject=${subject}&body=${body}`, '_self');
+    window.location.href = `mailto:?subject=${subject}&body=${body}`;
+  };
+
+  const handleRecord = () => {
+    stopTone();
+    onCompare();
+  };
+  const handleReset = () => {
+    stopTone();
+    onReset();
   };
 
   // Format note with proper sharp symbol
@@ -97,24 +105,36 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
       <div className="w-full max-w-[420px] space-y-6">
         {/* ── Header ── */}
         <motion.div variants={fadeInUp} className="text-center">
+          {sample && (
+            <Button variant="ghost" onClick={handleReset} className="mb-2">
+              <ArrowLeft size={16} />
+              Back to start
+            </Button>
+          )}
           <div className="mb-1 flex items-center justify-center gap-2 text-accent-primary">
             <Sparkles size={16} />
-            <span className="font-mono text-xs tracking-wider uppercase">Analysis Complete</span>
+            <span className="font-mono text-xs tracking-wider uppercase">
+              {sample ? 'Sample · Synthesised A3' : 'Analysis Complete'}
+            </span>
           </div>
-          <h2 className="font-display text-3xl font-light text-text-primary">
-            Frequency Profile
-          </h2>
+          <h2 className="font-display text-3xl font-light text-text-primary">Frequency Profile</h2>
           <p className="mt-1 font-mono text-[10px] text-text-dim">
-            {profile.timestamp.toLocaleDateString('en-GB', {
-              day: 'numeric',
-              month: 'long',
-              year: 'numeric',
-            })}{' '}
-            ·{' '}
-            {profile.timestamp.toLocaleTimeString('en-GB', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
+            {sample ? (
+              'Generated example · No microphone used.'
+            ) : (
+              <>
+                {profile.timestamp.toLocaleDateString('en-GB', {
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric',
+                })}{' '}
+                ·{' '}
+                {profile.timestamp.toLocaleTimeString('en-GB', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </>
+            )}
           </p>
         </motion.div>
 
@@ -122,10 +142,11 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
         {profile.voiceValidation.status === 'warn' && (
           <motion.div variants={fadeInUp}>
             <div className="rounded-xl border border-warning/20 bg-warning/5 px-4 py-3">
-              <p className="text-xs leading-relaxed text-warning/80">
-                <span className="font-medium text-warning">Low voice clarity.</span>{' '}
-                Only {Math.round(profile.voiceValidation.voiceRatio * 100)}% of this recording
-                contained a clear vocal signal. For best results, sustain a steady hum in a quiet space.
+              <p role="alert" className="text-xs leading-relaxed text-warning/80">
+                <span className="font-medium text-warning">
+                  Limited pitch data or a wide pitch range may affect these results.
+                </span>{' '}
+                Try a steadier hum in a quiet spot.
               </p>
             </div>
           </motion.div>
@@ -161,6 +182,20 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
           <p className="mt-2 text-sm italic text-text-muted">
             {getToneDescription(profile.fundamental)}
           </p>
+          <p className="mt-1 font-mono text-[10px] text-text-dim">
+            {noteInfo.cents === 0
+              ? 'Matches'
+              : Math.abs(noteInfo.cents) +
+                (Math.abs(noteInfo.cents) === 1 ? ' cent ' : ' cents ') +
+                (noteInfo.cents < 0 ? 'below' : 'above')}{' '}
+            {displayNote(noteInfo)}
+            {!sample && (
+              <>
+                {' '}
+                · Pitch detected in {Math.round(voiceValidation.voiceRatio * 100)}% of this take.
+              </>
+            )}
+          </p>
         </motion.div>
 
         {/* ── 3-column key metrics ── */}
@@ -172,27 +207,21 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
                 <p className="mt-1 font-mono text-lg font-medium text-text-primary">
                   <CountingNumber value={stabilityPct} suffix="%" duration={1000} />
                 </p>
-                <p className="text-[10px] text-text-muted">
-                  {getStabilityLabel(profile.stability)}
-                </p>
+                <p className="text-[10px] text-text-muted">Pitch</p>
               </div>
               <div>
                 <p className="text-[10px] tracking-wider text-text-dim uppercase">Clarity</p>
                 <p className="mt-1 font-mono text-lg font-medium text-text-primary">
-                  {vp.hnr >= 28 ? 'Clear' : vp.hnr >= 20 ? 'Warm' : 'Soft'}
+                  {vp.hnr >= 50 ? '≥50' : vp.hnr.toFixed(1)}
                 </p>
-                <p className="text-[10px] text-text-muted">
-                  {Math.round(vp.hnr)} dB HNR
-                </p>
+                <p className="text-[10px] text-text-muted">dB HNR</p>
               </div>
               <div>
                 <p className="text-[10px] tracking-wider text-text-dim uppercase">Richness</p>
                 <p className="mt-1 font-mono text-lg font-medium text-text-primary">
                   <CountingNumber value={profile.richness} suffix="%" duration={1000} />
                 </p>
-                <p className="text-[10px] text-text-muted">
-                  {getRichnessLabel(profile.richness)}
-                </p>
+                <p className="text-[10px] text-text-muted">Overtones</p>
               </div>
             </div>
           </Card>
@@ -201,7 +230,7 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
         {/* ── Compare Sessions CTA ── */}
         <motion.div variants={fadeInUp}>
           <button
-            onClick={onCompare}
+            onClick={handleRecord}
             className="compare-cta group relative w-full cursor-pointer overflow-hidden rounded-xl px-6 py-4 text-left backdrop-blur-md transition-all hover:scale-[1.01]"
             style={{
               background: `linear-gradient(135deg, ${profile.dominantChakra.color}08, ${profile.dominantChakra.color}15)`,
@@ -225,17 +254,23 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
               }}
             />
             <p className="relative mb-2 text-[11px] tracking-wide text-text-secondary">
-              Want to see how your voice changes after a session?
+              {sample
+                ? 'Ready to try your own hum?'
+                : 'Compare two takes using the same mic and distance.'}
             </p>
             <div className="relative flex items-center gap-3">
               <div
                 className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg"
                 style={{ background: `${profile.dominantChakra.color}20` }}
               >
-                <GitCompareArrows size={16} style={{ color: profile.dominantChakra.color }} />
+                {sample ? (
+                  <Mic size={16} style={{ color: profile.dominantChakra.color }} />
+                ) : (
+                  <GitCompareArrows size={16} style={{ color: profile.dominantChakra.color }} />
+                )}
               </div>
               <span className="text-sm font-medium text-text-primary group-hover:text-white">
-                Record Again to Compare
+                {sample ? 'Begin Analysis' : 'Record Again to Compare'}
               </span>
               <span
                 className="ml-auto rounded-md px-2 py-0.5 font-mono text-[10px]"
@@ -244,7 +279,7 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
                   color: profile.dominantChakra.color,
                 }}
               >
-                Before &amp; After
+                {sample ? '15 seconds' : 'Before & After'}
               </span>
             </div>
           </button>
@@ -252,61 +287,70 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
 
         {/* ── Voice Quality Bars ── */}
         <motion.div variants={fadeInUp}>
-          <p className="mb-3 text-[10px] tracking-wider text-text-dim uppercase">
-            Voice Qualities
-          </p>
+          <p className="mb-3 text-[10px] tracking-wider text-text-dim uppercase">Voice Qualities</p>
           <div className="space-y-2">
+            {hasCycles ? (
+              <>
+                <VoiceQualityBar
+                  label="Cycle variation · jitter"
+                  leftLabel="0%"
+                  rightLabel="2%+"
+                  position={(vp.jitter.relative / 2) * 100}
+                  valueLabel={`${vp.jitter.relative.toFixed(2)}%`}
+                  description={getJitterDescription(vp.jitter.relative)}
+                  color={profile.dominantChakra.color}
+                  delay={0}
+                />
+                <VoiceQualityBar
+                  label="Amplitude variation · shimmer"
+                  leftLabel="0 dB"
+                  rightLabel="1 dB+"
+                  position={vp.shimmer.db * 100}
+                  valueLabel={`${vp.shimmer.db.toFixed(2)} dB`}
+                  description={getShimmerDescription(vp.shimmer.db)}
+                  color={profile.dominantChakra.color}
+                  delay={0.08}
+                />
+              </>
+            ) : (
+              <p className="rounded-xl border border-border bg-bg-card/60 p-3 text-xs text-text-secondary">
+                Too few voice cycles were detected to estimate jitter and shimmer.
+              </p>
+            )}
             <VoiceQualityBar
-              label="Vocal Steadiness"
-              leftLabel="Fluid"
-              rightLabel="Steady"
-              position={positions.steadiness}
-              description={getJitterDescription(vp.jitter.relative)}
-              color={profile.dominantChakra.color}
-              delay={0}
-            />
-            <VoiceQualityBar
-              label="Projection"
-              leftLabel="Gentle"
-              rightLabel="Powerful"
-              position={positions.projection}
-              description={getShimmerDescription(vp.shimmer.db)}
-              color={profile.dominantChakra.color}
-              delay={0.08}
-            />
-            <VoiceQualityBar
-              label="Clarity"
-              leftLabel="Breathy"
-              rightLabel="Crystal"
-              position={positions.clarity}
+              label="Harmonic clarity"
+              leftLabel="0 dB or less"
+              rightLabel="50 dB+"
+              position={(vp.hnr / 50) * 100}
+              valueLabel={vp.hnr >= 50 ? '≥50 dB' : `${vp.hnr.toFixed(1)} dB`}
               description={getHnrDescription(vp.hnr)}
               color={profile.dominantChakra.color}
               delay={0.16}
             />
             <VoiceQualityBar
-              label="Expressiveness"
-              leftLabel="Contained"
-              rightLabel="Dynamic"
-              position={positions.expressiveness}
+              label="Pitch range"
+              leftLabel="0 semitones"
+              rightLabel="12 semitones+"
+              position={(vp.pitchRange.rangeSemitones / 12) * 100}
+              valueLabel={`${vp.pitchRange.rangeHz.toFixed(1)} Hz`}
               description={getPitchRangeDescription(vp.pitchRange.rangeSemitones)}
               color={profile.dominantChakra.color}
               delay={0.24}
             />
             <VoiceQualityBar
-              label="Warmth"
-              leftLabel="Bright"
-              rightLabel="Warm"
-              position={positions.warmth}
-              description={
-                positions.warmth > 65
-                  ? 'Your voice has a rich, warm tonal quality \u2014 naturally soothing and grounding.'
-                  : positions.warmth > 35
-                    ? 'Your voice carries a balanced tonal quality \u2014 neither too bright nor too warm.'
-                    : 'Your voice has a bright, clear tonal quality \u2014 naturally energising and uplifting.'
-              }
+              label="Spectral balance"
+              leftLabel="−10 dB/kHz or less"
+              rightLabel="+10 dB/kHz or more"
+              position={((slope + 10) / 20) * 100}
+              valueLabel={`${slope.toFixed(1)} dB/kHz`}
+              description="A steeper drop means less energy at higher frequencies."
               color={profile.dominantChakra.color}
               delay={0.32}
             />
+            <p className="text-[11px] leading-relaxed text-text-secondary">
+              Average signal level was {(vp.rmsEnergy * 100).toFixed(1)}% of full scale (RMS). Mic
+              distance and gain affect this value.
+            </p>
           </div>
         </motion.div>
 
@@ -317,12 +361,9 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
               Your Harmonic Fingerprint
             </p>
             <p className="mb-4 text-center text-[10px] text-text-dim">
-              The unique overtone pattern of your voice
+              The overtone pattern of this recording
             </p>
-            <OvertoneSpiral
-              overtones={profile.overtones}
-              fundamental={profile.fundamental}
-            />
+            <OvertoneSpiral overtones={profile.overtones} fundamental={profile.fundamental} />
           </Card>
         </motion.div>
 
@@ -331,10 +372,10 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
           <motion.div variants={fadeInUp}>
             <Card className="p-4">
               <p className="mb-2 text-center text-[10px] tracking-wider text-text-dim uppercase">
-                Your Energy Centres
+                Chakra Map
               </p>
               <p className="mb-3 text-center text-[10px] text-text-dim">
-                Tap a chakra to learn more
+                These scores show symbolic associations for reflection. Tap a chakra to explore it.
               </p>
               <ChakraBodyMap
                 scores={profile.chakraScores}
@@ -359,12 +400,16 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
                 <p className="text-sm font-medium text-text-primary">
                   {profile.dominantChakra.name} Chakra
                   <span className="ml-2 font-mono text-xs text-text-muted">
-                    <CountingNumber value={profile.dominantChakra.score} suffix="%" duration={800} />{' '}
-                    {profile.dominantChakra.label}
+                    <CountingNumber
+                      value={profile.dominantChakra.score}
+                      suffix="%"
+                      duration={800}
+                    />{' '}
+                    match
                   </span>
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-text-secondary">
-                  {profile.dominantChakra.description}
+                  {getChakraDescription(profile.dominantChakra.name)}
                 </p>
               </div>
             </div>
@@ -379,10 +424,13 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
                 Overtone Presence
               </p>
               <Badge
-                label={`${profile.richness}% ${getRichnessLabel(profile.richness)}`}
+                label={`${profile.richness}% richness`}
                 color="var(--color-accent-secondary)"
               />
             </div>
+            <p className="mb-3 text-[10px] text-text-muted">
+              The bars compare each harmonic with the fundamental (H1), up to 100%.
+            </p>
             <OvertoneChart overtones={profile.overtones} animate={false} />
           </Card>
         </motion.div>
@@ -393,39 +441,51 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
             <p className="mb-3 text-[10px] tracking-wider text-text-dim uppercase">
               Session Guidance
             </p>
+            <p className="mb-3 text-[11px] text-text-muted">
+              Start at low volume. These are generated tones based on the hum.
+            </p>
+            {toneState.error && (
+              <p role="alert" className="mb-3 text-xs text-error">
+                {toneState.error}
+              </p>
+            )}
             <div className="space-y-2">
               <PlayableTone
                 id="grounding"
                 label="Grounding Tone"
-                note={`${profile.noteInfo.note}${profile.noteInfo.octave}`}
+                note={displayNote(noteInfo)}
                 frequency={profile.fundamental}
-                description="Matches your natural resonance — for deep grounding"
+                description="Matches the mean pitch of this hum."
                 duration={10}
                 accentColor={profile.dominantChakra.color}
                 isPlaying={toneState.activeId === 'grounding'}
                 progress={toneState.activeId === 'grounding' ? toneState.progress : 0}
-                onPlay={() => playTone('grounding', { frequency: profile.fundamental, duration: 10 })}
+                onPlay={() =>
+                  playTone('grounding', { frequency: profile.fundamental, duration: 10 })
+                }
                 onStop={stopTone}
               />
               <PlayableTone
                 id="expansion"
                 label="Expansion Tone"
-                note={`${profile.fifth.note.note}${profile.fifth.note.octave}`}
+                note={displayNote(profile.fifth.note)}
                 frequency={profile.fifth.freq}
-                description="A perfect fifth above — opens and lifts your energy"
+                description="A perfect fifth above the hum."
                 duration={10}
                 accentColor={profile.dominantChakra.color}
                 isPlaying={toneState.activeId === 'expansion'}
                 progress={toneState.activeId === 'expansion' ? toneState.progress : 0}
-                onPlay={() => playTone('expansion', { frequency: profile.fifth.freq, duration: 10 })}
+                onPlay={() =>
+                  playTone('expansion', { frequency: profile.fifth.freq, duration: 10 })
+                }
                 onStop={stopTone}
               />
               <PlayableTone
                 id="release"
                 label="Release Tone"
-                note={`${profile.third.note.note}${profile.third.note.octave}`}
+                note={displayNote(profile.third.note)}
                 frequency={profile.third.freq}
-                description="A minor third — supports emotional softening and release"
+                description="A minor third above the hum."
                 duration={10}
                 accentColor={profile.dominantChakra.color}
                 isPlaying={toneState.activeId === 'release'}
@@ -435,63 +495,88 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
               />
               <PlayableTone
                 id="binaural"
-                label="Binaural Support"
-                note="7.83 Hz"
+                label="Binaural Tone"
+                note={displayNote(noteInfo)}
                 frequency={profile.fundamental}
-                description="Schumann Resonance — Earth's natural pulse for deep calm"
+                description="Two tones separated by 7.83 Hz."
                 duration={30}
                 binaural
                 accentColor={profile.dominantChakra.color}
                 isPlaying={toneState.activeId === 'binaural'}
                 progress={toneState.activeId === 'binaural' ? toneState.progress : 0}
-                onPlay={() => playTone('binaural', { frequency: profile.fundamental, duration: 30, binaural: true })}
+                onPlay={() =>
+                  playTone('binaural', {
+                    frequency: profile.fundamental,
+                    duration: 30,
+                    binaural: true,
+                  })
+                }
                 onStop={stopTone}
               />
             </div>
             <div className="mt-3 rounded-xl bg-bg-mid p-3">
               <p className="text-[10px] text-text-dim">Instruments</p>
               <p className="mt-0.5 text-xs text-text-secondary">
-                {getInstrumentSuggestion(profile.richness)}
+                {getHumanInstrumentSuggestion(profile.richness)}
               </p>
             </div>
           </Card>
         </motion.div>
 
-        {/* ── Share actions — primary row ── */}
-        <motion.div variants={fadeInUp} className="flex gap-3">
-          <Button
-            onClick={handleViewReport}
-            className="flex-1 py-3"
-            style={{ background: profile.dominantChakra.color, color: '#fff' }}
-          >
-            <FileText size={16} />
-            View Report
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={handleShareCard}
-            disabled={generatingCard}
-            className="flex-1 py-3"
-            style={{ borderColor: `${profile.dominantChakra.color}60` }}
-          >
-            <Share2 size={16} />
-            {generatingCard ? 'Generating...' : 'Share Card'}
-          </Button>
-        </motion.div>
+        {!sample && (
+          <>
+            {/* ── Share actions — primary row ── */}
+            <motion.div variants={fadeInUp} className="flex gap-3">
+              <Button
+                onClick={() => runExport(() => generateHTMLReport(profile))}
+                disabled={generating}
+                className="flex-1 py-3"
+                style={{ background: profile.dominantChakra.color, color: '#fff' }}
+              >
+                <FileText size={16} />
+                View Report
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => runExport(() => generateShareCard(profile))}
+                disabled={generating}
+                className="flex-1 py-3"
+                style={{ borderColor: `${profile.dominantChakra.color}60` }}
+              >
+                <Share2 size={16} />
+                {generating ? 'Generating...' : 'Share Card'}
+              </Button>
+            </motion.div>
 
-        {/* ── Share actions — secondary ── */}
-        <motion.div variants={fadeInUp} className="flex justify-center">
-          <Button variant="ghost" onClick={handleEmail}>
-            <Mail size={16} />
-            Email Summary
-          </Button>
-        </motion.div>
+            {error && (
+              <p role="alert" className="text-center text-xs text-error">
+                {error}
+              </p>
+            )}
+            {/* ── Share actions — secondary ── */}
+            <motion.div variants={fadeInUp} className="flex justify-center">
+              <Button variant="ghost" onClick={() => runExport(handleEmail)} disabled={generating}>
+                <Mail size={16} />
+                Email Summary
+              </Button>
+            </motion.div>
+          </>
+        )}
 
         {/* ── New Analysis ── */}
         <motion.div variants={fadeInUp} className="flex justify-center">
-          <Button variant="ghost" onClick={onReset}>
-            <RotateCcw size={16} />
-            New Analysis
+          <Button variant="ghost" onClick={handleReset}>
+            {sample ? (
+              <>
+                <ArrowLeft size={16} />
+                Back to start
+              </>
+            ) : (
+              <>
+                <RotateCcw size={16} />
+                New Analysis
+              </>
+            )}
           </Button>
         </motion.div>
 
@@ -501,8 +586,7 @@ export function ResultScreen({ profile, onReset, onCompare }: ResultScreenProps)
             variants={fadeInUp}
             className="rounded-xl border border-warning/10 bg-warning/5 px-4 py-3 text-center text-[10px] leading-relaxed text-warning/60"
           >
-            Recording conditions: {Math.round(profile.voiceValidation.voiceRatio * 100)}% voice
-            clarity. Moderate background noise detected — results may be less precise.
+            Try humming at a consistent pitch for a clearer comparison.
           </motion.p>
         )}
 

@@ -2,7 +2,7 @@
  * Multi-Biomarker Chakra Scoring (V2 Engine)
  *
  * Maps real voice biomarkers (jitter, shimmer, HNR, formants, spectral
- * features, F0 position) to 7 chakra scores using physiologically-meaningful
+ * features, F0 position) to 7 chakra scores using symbolic
  * weighted composites.
  *
  * Each chakra has a unique weighting profile that reflects its energetic
@@ -13,85 +13,7 @@
 import type { ChakraScore, VoiceProfile } from '@/lib/types';
 import { clamp01, weightedScore } from './normalisation';
 
-// ── Chakra Insights (4 tiers × 7 chakras) ──
-
-function getChakraInsight(chakra: string, score: number): string {
-  const insights: Record<string, Record<string, string>> = {
-    Root: {
-      strong:
-        'Your voice carries deep grounding energy — a strong foundation and sense of safety resonates through your tone.',
-      balanced:
-        'Your Root centre is present and stable — you have a natural sense of groundedness.',
-      gentle:
-        'Your Root energy is quieter — grounding work with low tones may help strengthen your foundation.',
-      quiet:
-        'Your Root centre is resting — deep, sustained bass tones could help reconnect you with your ground.',
-    },
-    Sacral: {
-      strong:
-        'Your voice flows with creative, emotional energy — the Sacral centre is alive with expression and feeling.',
-      balanced:
-        'Your Sacral energy is flowing naturally — creativity and emotional expression are accessible to you.',
-      gentle:
-        'Your Sacral centre is quieter — gentle, rhythmic sounds may help awaken creativity and emotional flow.',
-      quiet:
-        'Your Sacral energy is resting — warm, flowing tones could help open this centre of feeling and creativity.',
-    },
-    'Solar Plexus': {
-      strong:
-        'Your voice projects with confidence and power — your Solar Plexus radiates strong personal energy.',
-      balanced:
-        'Your Solar Plexus is active — you carry a healthy sense of personal power and confidence.',
-      gentle:
-        'Your Solar Plexus is quieter — empowering, resonant tones may help strengthen your sense of personal power.',
-      quiet:
-        'Your Solar Plexus is resting — bright, energising sounds could help ignite your inner confidence and will.',
-    },
-    Heart: {
-      strong:
-        'Your voice resonates with warmth and openness — the Heart centre shines with compassion and connection.',
-      balanced:
-        'Your Heart energy is flowing — love and compassion are naturally present in your expression.',
-      gentle:
-        'Your Heart centre is quieter — gentle, open tones may help expand your capacity for connection.',
-      quiet:
-        'Your Heart energy is resting — soft, harmonious sounds could help open this centre of love and compassion.',
-    },
-    Throat: {
-      strong:
-        'Your voice is clear and expressive — the Throat centre is wide open, supporting authentic communication.',
-      balanced:
-        'Your Throat energy is flowing — self-expression and truth come naturally to your voice.',
-      gentle:
-        'Your Throat centre is quieter — humming and vocal toning may help free your authentic expression.',
-      quiet:
-        'Your Throat energy is resting — gentle vocal exercises and singing bowl work could help open your voice.',
-    },
-    'Third Eye': {
-      strong:
-        'Your voice carries bright, perceptive energy — the Third Eye is active with intuition and insight.',
-      balanced:
-        'Your Third Eye is present — intuition and inner vision are accessible in your current state.',
-      gentle:
-        'Your Third Eye is quieter — high, clear tones may help sharpen your intuition and inner clarity.',
-      quiet:
-        'Your Third Eye is resting — crystalline, bell-like sounds could help awaken your intuitive perception.',
-    },
-    Crown: {
-      strong:
-        'Your voice reaches into expansive, transcendent frequencies — the Crown centre is radiantly open.',
-      balanced:
-        'Your Crown energy is present — a natural connection to something larger than yourself.',
-      gentle:
-        'Your Crown centre is quieter — ethereal, high-harmonic sounds may help expand your spiritual connection.',
-      quiet:
-        'Your Crown energy is resting — delicate overtone singing or crystal bowls could help open this transcendent centre.',
-    },
-  };
-
-  const level = score > 75 ? 'strong' : score > 50 ? 'balanced' : score > 30 ? 'gentle' : 'quiet';
-  return insights[chakra]?.[level] || '';
-}
+import { getChakraDescription } from '../profile/humanize';
 
 /**
  * Scale formant-dependent weights by detection confidence.
@@ -280,7 +202,7 @@ export function calculateChakraScores(profile: VoiceProfile): ChakraScore[] {
   // Add labels and descriptions
   for (const s of scores) {
     s.label = s.score > 75 ? 'Strong' : s.score > 50 ? 'Balanced' : s.score > 30 ? 'Gentle' : 'Quiet';
-    s.description = getChakraInsight(s.name, s.score);
+    s.description = getChakraDescription(s.name);
   }
 
   return scores;

@@ -6,7 +6,7 @@ import { getPerfectFifth, getMinorThird } from '@/lib/music/intervals';
 import { calculateRichness } from '@/lib/audio/overtone-analysis';
 import { calculateJitter } from '@/lib/audio/jitter';
 import { calculateShimmer } from '@/lib/audio/shimmer';
-import { calculateHNR } from '@/lib/audio/hnr';
+import { calculateHNR, recordingHNR } from '@/lib/audio/hnr';
 import { extractFormants } from '@/lib/audio/formants';
 import { getSpectralCentroid, getSpectralSlope } from '@/lib/audio/spectral-features';
 import { calculateChakraScores } from '@/lib/scoring/chakra-scoring';
@@ -77,10 +77,15 @@ function averageFrequencyData(snapshots: Float32Array[]): Float32Array {
 
   for (let i = 0; i < length; i++) {
     let sum = 0;
+    let count = 0;
     for (const snapshot of snapshots) {
+      // AnalyserNode reports silence as -Infinity. A silent frame must
+      // not erase this bin's measurements from the rest of the scan.
+      if (!Number.isFinite(snapshot[i])) continue;
       sum += snapshot[i];
+      count++;
     }
-    averaged[i] = sum / snapshots.length;
+    averaged[i] = count > 0 ? sum / count : -Infinity;
   }
 
   return averaged;
@@ -102,7 +107,7 @@ function getDynamicRange(rmsHistory: number[]): number {
  * Calculate pitch range in semitones and Hz.
  */
 function getPitchRange(f0History: number[]): { rangeSemitones: number; rangeHz: number } {
-  const valid = f0History.filter((f) => f > 50 && f < 600);
+  const valid = f0History.filter((f) => f >= 50 && f <= 600);
   if (valid.length < 10) return { rangeSemitones: 0, rangeHz: 0 };
 
   const min = Math.min(...valid);
@@ -171,7 +176,11 @@ function buildVoiceProfile(data: RecordingData): VoiceProfile {
   // Use averaged FFT data for spectral analysis
   const avgFreqData = averageFrequencyData(frequencyDataSnapshots);
 
-  const hnr = avgFreqData.length > 0 ? calculateHNR(avgFreqData, meanF0, sampleRate, fftSize) : 0;
+  // Live captures have one spectrum per valid reading. A sample or imported
+  // profile may supply just a representative spectrum at its mean pitch.
+  const hnr = frequencyDataSnapshots.length === validReadings.length
+    ? recordingHNR(frequencyDataSnapshots, validReadings, sampleRate, fftSize)
+    : calculateHNR(avgFreqData, meanF0, sampleRate, fftSize);
   const formants =
     avgFreqData.length > 0 && meanF0 > 0
       ? extractFormants(avgFreqData, sampleRate, fftSize, meanF0)

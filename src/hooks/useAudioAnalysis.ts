@@ -1,16 +1,18 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
-import type { AppScreen, FrequencyProfile, RealTimeData, Overtone, LiveVoiceStatus } from '@/lib/types';
+import { useState, useRef, useCallback, useEffect } from 'react';
+import type {
+  AppScreen,
+  FrequencyProfile,
+  RealTimeData,
+  Overtone,
+  LiveVoiceStatus,
+} from '@/lib/types';
 import { detectPitch } from '@/lib/audio/pitch-detection';
 import { extractOvertones } from '@/lib/audio/overtone-analysis';
-import { extractSpectrum } from '@/lib/audio/spectrum';
 import { extractGlottalCycles, type GlottalCycle } from '@/lib/audio/glottal-cycles';
-import { calculateJitter } from '@/lib/audio/jitter';
-import { calculateHNR } from '@/lib/audio/hnr';
 import { frequencyToNote } from '@/lib/music/note-mapping';
 import { frequencyToChakra } from '@/lib/music/chakra-mapping';
-import { calculateStability } from '@/lib/profile/build-profile';
 import { buildProfile } from '@/lib/profile/build-profile';
 import { startRecording, type AudioRecorderHandle } from '@/lib/audio/recorder';
 import { getRMSEnergy } from '@/lib/audio/vocal-qualities';
@@ -19,28 +21,24 @@ import { getSpectralFlatness } from '@/lib/audio/spectral-features';
 import { playTing, playChord, hapticBuzz, hapticDoubleBuzz } from '@/lib/audio/ui-sounds';
 
 const RECORDING_DURATION = 15;
-const STABILITY_WINDOW = 30;
 
-/** Get median from array of numbers */
-function getMedian(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
+function isOctaveGlitch(hz: number, history: number[]): boolean {
+  const sorted = history.filter((pitch) => pitch > 0);
+  if (sorted.length < 5) return false;
+  sorted.sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const ratio = hz / median;
+  return (ratio > 1.8 && ratio < 2.2) || (ratio > 0.4 && ratio < 0.6);
 }
 
 const EMPTY_REALTIME: RealTimeData = {
+  timeDomainData: null,
   currentHz: 0,
   currentNote: null,
   currentChakra: null,
-  stability: 0,
-  overtones: [],
-  spectrumData: [],
   elapsed: 0,
   chakraScores: [],
-  liveHnr: 0,
-  liveJitterRelative: 0,
-  timeDomainData: null,
   rmsEnergy: 0,
   liveVoiceStatus: 'silence',
   voiceClarity: 0,
@@ -54,7 +52,8 @@ export function useAudioAnalysis() {
   const [error, setError] = useState<string | null>(null);
 
   const micGrantedRef = useRef(false);
-  const micDeniedRef = useRef(false);
+  const [micPending, setMicPending] = useState(false);
+  const sessionRef = useRef<AbortController | null>(null);
 
   const recorderRef = useRef<AudioRecorderHandle | null>(null);
   const rafRef = useRef<number>(0);
@@ -64,7 +63,6 @@ export function useAudioAnalysis() {
   const lastValidHzRef = useRef<number>(0);
   const lastValidNoteRef = useRef<RealTimeData['currentNote']>(null);
   const lastValidChakraRef = useRef<RealTimeData['currentChakra']>(null);
-  const lastValidOvertonesRef = useRef<Overtone[]>([]);
   const overtoneSnapshotsRef = useRef<Overtone[][]>([]);
   const frequencyDataSnapshotsRef = useRef<Float32Array[]>([]);
   const allCyclesRef = useRef<GlottalCycle[]>([]);
@@ -73,23 +71,67 @@ export function useAudioAnalysis() {
   const recentF0sRef = useRef<number[]>([]);
   const frameCountRef = useRef(0);
   const lastHzRef = useRef(-1);
+  const noisyRef = useRef(false);
   const voiceFramesRef = useRef(0);
   const totalFramesRef = useRef(0);
   const pitchStreakRef = useRef(0);
+  const dropoutFramesRef = useRef(0);
+
+  const analysingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearSamples = useCallback(() => {
+    readingsRef.current = [];
+    overtoneSnapshotsRef.current = [];
+    frequencyDataSnapshotsRef.current = [];
+    allCyclesRef.current = [];
+    rmsHistoryRef.current = [];
+    frozenWaveformRef.current = null;
+    recentF0sRef.current = [];
+    lastValidHzRef.current = 0;
+    lastValidNoteRef.current = null;
+    lastValidChakraRef.current = null;
+    frameCountRef.current = 0;
+    lastHzRef.current = -1;
+    noisyRef.current = false;
+    voiceFramesRef.current = 0;
+    totalFramesRef.current = 0;
+    pitchStreakRef.current = 0;
+    dropoutFramesRef.current = 0;
+  }, []);
 
   const cleanup = useCallback(() => {
+    sessionRef.current?.abort();
+    sessionRef.current = null;
+    recorderRef.current = null;
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = 0;
     if (analysingTimerRef.current) {
       clearTimeout(analysingTimerRef.current);
       analysingTimerRef.current = null;
     }
-    if (recorderRef.current) {
-      recorderRef.current.stop();
-      recorderRef.current = null;
-    }
   }, []);
 
-  const analysingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const interrupt = useCallback(() => {
+    if (!sessionRef.current) return;
+    cleanup();
+    clearSamples();
+    setMicPending(false);
+    setRealTimeData(EMPTY_REALTIME);
+    setError('Microphone access was interrupted. Return to Sonarus and try again.');
+    setScreen('mic-permission');
+  }, [cleanup, clearSamples]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden && recorderRef.current) interrupt();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', interrupt);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', interrupt);
+      cleanup();
+    };
+  }, [cleanup, interrupt]);
 
   const doFinish = useCallback(
     (sampleRate: number, fftSize: number) => {
@@ -106,6 +148,13 @@ export function useAudioAnalysis() {
         totalFrames: totalFramesRef.current,
       });
 
+      // A tiny End Early sample can have 100% pitch coverage, but still lack
+      // the ten readings needed to calculate pitch range.
+      if (readingsRef.current.filter((reading) => reading > 0).length < 10) {
+        result.voiceValidation.status = 'fail';
+      }
+      clearSamples();
+      setRealTimeData(EMPTY_REALTIME);
       setProfile(result);
       setScreen('analysing');
       hapticDoubleBuzz();
@@ -113,10 +162,10 @@ export function useAudioAnalysis() {
       // Transition to complete after 1.8s "analysing" moment
       analysingTimerRef.current = setTimeout(() => {
         setScreen('complete');
-        playChord();
+        if (result.voiceValidation.status !== 'fail') playChord();
       }, 1800);
     },
-    [],
+    [clearSamples],
   );
 
   const analysisLoop = useCallback(() => {
@@ -145,31 +194,29 @@ export function useAudioAnalysis() {
     // Pitch detection + glottal cycles — every 2nd frame (~30Hz) to reduce CPU load.
     // Autocorrelation is ~200M multiply-add ops/sec at 60fps; halving saves ~50% CPU.
     // 450 readings over 15s at 30Hz is more than sufficient for accurate results.
-    let hz = lastHzRef.current;
-    let flatness = 0;
+    const tracking = lastValidHzRef.current;
+    let hz = rms < (tracking ? 0.001 : 0.003) ? -1 : lastHzRef.current;
     const runPitchFrame = frameCountRef.current % 2 === 0;
 
     if (runPitchFrame) {
-      hz = detectPitch(timeDomain, recorder.sampleRate);
+      hz = detectPitch(timeDomain, recorder.sampleRate, tracking);
 
       // Reject noise-like signals via spectral flatness (white noise ≈ 1, tonal ≈ 0)
-      if (hz > 0) {
-        flatness = getSpectralFlatness(freqDomain, recorder.sampleRate, recorder.analyser.fftSize);
-        if (flatness > 0.5) hz = -1;
-      }
+      noisyRef.current =
+        (rms >= 0.003 || hz > 0) &&
+        getSpectralFlatness(freqDomain, recorder.sampleRate, recorder.analyser.fftSize) > 0.5;
+      if (noisyRef.current) hz = -1;
 
-      // Reject octave errors: if hz suddenly jumps to ~2× or ~0.5× the running median, discard it
-      if (hz > 0 && recentF0sRef.current.length >= 5) {
-        const median = getMedian(recentF0sRef.current);
-        if (median > 0) {
-          const ratio = hz / median;
-          if (ratio > 1.8 && ratio < 2.2) hz = -1; // likely octave-up error
-          if (ratio > 0.4 && ratio < 0.6) hz = -1; // likely octave-down error
-        }
-      }
-      if (hz > 0) {
-        recentF0sRef.current.push(hz);
-        if (recentF0sRef.current.length > 10) recentF0sRef.current.shift();
+      // Age the median with every observation, including rejected pitches
+      // and gaps. Five matching observations can replace the previous octave.
+      const recent = recentF0sRef.current;
+      recent.push(hz);
+      if (recent.length > 9) recent.shift();
+      if (hz > 0 && isOctaveGlitch(hz, recent)) hz = -1;
+      if (hz <= 0 && recent.every((pitch) => pitch <= 0)) {
+        lastValidHzRef.current = 0;
+        lastValidNoteRef.current = null;
+        lastValidChakraRef.current = null;
       }
 
       lastHzRef.current = hz;
@@ -192,68 +239,47 @@ export function useAudioAnalysis() {
       liveVoiceStatus = 'voice-detected';
       voiceFramesRef.current++;
       pitchStreakRef.current++;
-    } else if (pitchStreakRef.current >= 120 && rms > 0.002) {
-      // Sustained pitch for 2+ seconds — brief dropout, still likely voice
+      dropoutFramesRef.current = 0;
+    } else if (
+      pitchStreakRef.current >= 120 &&
+      dropoutFramesRef.current < 2 &&
+      rms >= 0.003 &&
+      !noisyRef.current
+    ) {
+      // Bridge one missing pitch estimate (two animation frames) after a
+      // sustained hum. A longer hum should never extend the grace period.
       liveVoiceStatus = 'voice-detected';
       voiceFramesRef.current++;
-      pitchStreakRef.current = Math.max(0, pitchStreakRef.current - 10);
+      dropoutFramesRef.current++;
     } else {
       pitchStreakRef.current = 0;
       if (rms < 0.003) {
         liveVoiceStatus = 'silence';
-      } else if (runPitchFrame && flatness > 0.5) {
+      } else if (noisyRef.current) {
         liveVoiceStatus = 'noise';
       } else {
         liveVoiceStatus = 'low-volume';
       }
     }
 
-    const voiceClarity = totalFramesRef.current > 0
-      ? Math.round((voiceFramesRef.current / totalFramesRef.current) * 100)
-      : 0;
+    const voiceClarity =
+      totalFramesRef.current > 0
+        ? Math.round((voiceFramesRef.current / totalFramesRef.current) * 100)
+        : 0;
 
-    // Store frequency data snapshot (copy since the buffer is reused)
-    const freqCopy = new Float32Array(freqDomain);
-    frequencyDataSnapshotsRef.current.push(freqCopy);
-
-    // FFT-based features — every frame (cheap, just array lookups)
-    let overtones: Overtone[] = [];
-    let liveHnr = 0;
-    let liveJitterRelative = 0;
-
-    if (hz > 0) {
-      overtones = extractOvertones(freqDomain, hz, recorder.sampleRate, recorder.analyser.fftSize);
-      overtoneSnapshotsRef.current.push(overtones);
-
-      // Live HNR
-      liveHnr = calculateHNR(freqDomain, hz, recorder.sampleRate, recorder.analyser.fftSize);
-
-      // Live jitter from accumulated cycles (becomes more accurate over time)
-      if (allCyclesRef.current.length >= 3) {
-        const recentCycles = allCyclesRef.current.slice(-50);
-        const periods = recentCycles.map((c) => c.periodSeconds);
-        const jitterResult = calculateJitter(periods);
-        liveJitterRelative = jitterResult.relative;
-      }
-
+    // Keep the spectrum of the measured voice, excluding silence and rejected noise.
+    if (runPitchFrame && hz > 0) {
+      frequencyDataSnapshotsRef.current.push(new Float32Array(freqDomain));
+      overtoneSnapshotsRef.current.push(
+        extractOvertones(freqDomain, hz, recorder.sampleRate, recorder.analyser.fftSize),
+      );
       // Store last valid values so we can hold them when pitch drops out
       lastValidHzRef.current = Math.round(hz * 10) / 10;
       lastValidNoteRef.current = frequencyToNote(hz);
       lastValidChakraRef.current = frequencyToChakra(hz);
-      lastValidOvertonesRef.current = overtones;
-    }
-
-    // Spectrum
-    const spectrumData = extractSpectrum(freqDomain, recorder.analyser.fftSize);
-
-    // Stability (rolling window)
-    const recentReadings = readingsRef.current.slice(-STABILITY_WINDOW);
-    const stability = calculateStability(recentReadings);
-
-    // Always capture the latest waveform frame with valid pitch.
-    // The last captured frame becomes the frozen "voice signature".
-    if (hz > 0 && rms > 0.003) {
-      frozenWaveformRef.current = new Float32Array(timeDomain);
+      // Keep just the latest valid waveform, including quieter voiced frames.
+      frozenWaveformRef.current ??= new Float32Array(timeDomain.length);
+      frozenWaveformRef.current.set(timeDomain);
     }
 
     // Live chakra scores (lightweight, spectral-only)
@@ -263,21 +289,15 @@ export function useAudioAnalysis() {
       recorder.analyser.fftSize,
     );
 
-    // When pitch drops out (hz <= 0), hold the last valid values
-    // so the UI never flashes "—" or "No overtone data".
-    // The refs were already updated in the hz > 0 block above.
     setRealTimeData({
       currentHz: lastValidHzRef.current,
       currentNote: lastValidNoteRef.current,
       currentChakra: lastValidChakraRef.current,
-      stability,
-      overtones: hz > 0 ? overtones : lastValidOvertonesRef.current,
-      spectrumData,
+      // The visualiser reads the current analyser buffer. Only the result
+      // waveform needs to outlive the next audio frame.
+      timeDomainData: timeDomain,
       elapsed,
       chakraScores,
-      liveHnr: Math.round(liveHnr * 10) / 10,
-      liveJitterRelative: Math.round(liveJitterRelative * 100) / 100,
-      timeDomainData: new Float32Array(timeDomain),
       rmsEnergy: rms,
       liveVoiceStatus,
       voiceClarity,
@@ -286,111 +306,99 @@ export function useAudioAnalysis() {
     rafRef.current = requestAnimationFrame(analysisLoop);
   }, [cleanup, doFinish]);
 
-  const beginRecording = useCallback(async () => {
-    try {
-      setError(null);
-      readingsRef.current = [];
-      overtoneSnapshotsRef.current = [];
-      frequencyDataSnapshotsRef.current = [];
-      allCyclesRef.current = [];
-      rmsHistoryRef.current = [];
-      frozenWaveformRef.current = null;
-      lastValidHzRef.current = 0;
-      lastValidNoteRef.current = null;
-      lastValidChakraRef.current = null;
-      lastValidOvertonesRef.current = [];
-      recentF0sRef.current = [];
-      frameCountRef.current = 0;
-      lastHzRef.current = -1;
-      voiceFramesRef.current = 0;
-      totalFramesRef.current = 0;
-      pitchStreakRef.current = 0;
-
-      const recorder = await startRecording();
-      recorderRef.current = recorder;
-      micGrantedRef.current = true;
-      micDeniedRef.current = false;
-
-      setScreen('recording');
-      startTimeRef.current = performance.now();
-      rafRef.current = requestAnimationFrame(analysisLoop);
-      hapticBuzz();
-      playTing();
-    } catch (err) {
-      cleanup();
-      if (err instanceof DOMException && err.name === 'NotAllowedError') {
-        micGrantedRef.current = false;
-        micDeniedRef.current = true;
-        setError('Microphone access was denied. Please allow microphone access and try again.');
-        setScreen('mic-permission');
-      } else if (err instanceof DOMException && err.name === 'NotFoundError') {
-        setError('No microphone found. Please connect a microphone and try again.');
-        setScreen('idle');
-      } else {
-        setError('Could not access microphone. Please check your browser settings.');
-        setScreen('idle');
-      }
+  const beginRecording = useCallback(() => {
+    // An exiting countdown may still call onComplete after cancellation.
+    if (!recorderRef.current || rafRef.current) return;
+    if (document.hidden) {
+      interrupt();
+      return;
     }
-  }, [analysisLoop, cleanup]);
+    setScreen('recording');
+    startTimeRef.current = performance.now();
+    rafRef.current = requestAnimationFrame(analysisLoop);
+    hapticBuzz();
+  }, [analysisLoop, interrupt]);
 
-  const start = useCallback(() => {
+  const confirmMicPermission = useCallback(async () => {
+    if (sessionRef.current) return;
+    const session = new AbortController();
+    sessionRef.current = session;
+    clearSamples();
     setProfile(null);
     setRealTimeData(EMPTY_REALTIME);
-    if (micGrantedRef.current) {
-      setScreen('countdown');
-    } else {
-      setError(null);
-      setScreen('mic-permission');
-    }
-  }, []);
-
-  const confirmMicPermission = useCallback(() => {
     setError(null);
-    setScreen('countdown');
-  }, []);
+    setScreen('mic-permission');
+    setMicPending(true);
+    try {
+      const recorder = await startRecording(session.signal, interrupt);
+      if (session.signal.aborted) return;
+      recorderRef.current = recorder;
+      micGrantedRef.current = true;
+      if (document.hidden) {
+        interrupt();
+        return;
+      }
+      setMicPending(false);
+      setScreen('countdown');
+      // Let the cue decay during the breathing guide, before measuring pitch.
+      playTing();
+    } catch (err) {
+      if (session.signal.aborted) return;
+      cleanup();
+      micGrantedRef.current = false;
+      setMicPending(false);
+      const name = err instanceof Error || err instanceof DOMException ? err.name : '';
+      const messages: Record<string, string> = {
+        NotAllowedError: 'Allow microphone access in your browser settings, then try again.',
+        NotFoundError: 'No microphone found. Connect a microphone and try again.',
+        NotReadableError: 'The microphone did not start. Close other apps using it and try again.',
+        NotSupportedError:
+          'Open this page over HTTPS in a browser that supports microphone access.',
+      };
+      setError(
+        messages[name] ||
+          'Could not access the microphone. Check your browser settings and try again.',
+      );
+    }
+  }, [cleanup, clearSamples, interrupt]);
+
+  const start = useCallback(() => {
+    if (micGrantedRef.current) return confirmMicPermission();
+    setError(null);
+    setScreen('mic-permission');
+  }, [confirmMicPermission]);
 
   const stop = useCallback(() => {
     const recorder = recorderRef.current;
-    const sampleRate = recorder?.sampleRate || 44100;
-    const fftSize = recorder?.analyser.fftSize || 4096;
+    if (!recorder || !rafRef.current) return;
     cleanup();
-    doFinish(sampleRate, fftSize);
+    doFinish(recorder.sampleRate, recorder.analyser.fftSize);
   }, [cleanup, doFinish]);
 
   const reset = useCallback(() => {
     cleanup();
+    clearSamples();
+    setMicPending(false);
     setProfile(null);
     setPreviousProfile(null);
     setRealTimeData(EMPTY_REALTIME);
     setError(null);
     setScreen('idle');
-  }, [cleanup]);
+  }, [cleanup, clearSamples]);
 
-  /** Retry recording (skip idle — mic already granted) */
-  const retry = useCallback(() => {
-    setProfile(null);
-    setRealTimeData(EMPTY_REALTIME);
-    setScreen('countdown');
-  }, []);
-
-  /** Save current profile as "before" and start a new recording for comparison */
   const startComparison = useCallback(() => {
-    if (profile) {
-      setPreviousProfile(profile);
-    }
-    setProfile(null);
-    setRealTimeData(EMPTY_REALTIME);
-    // Mic already granted from the first recording — skip pre-screen
-    setScreen('countdown');
-  }, [profile]);
+    if (!profile || profile.voiceValidation.status === 'fail') return;
+    setPreviousProfile(profile);
+    return confirmMicPermission();
+  }, [profile, confirmMicPermission]);
 
-  /** Return from comparison view to the original (first) recording's results */
-  const backToOriginalResults = useCallback(() => {
+  const cancel = useCallback(() => {
+    reset();
     if (previousProfile) {
       setProfile(previousProfile);
-      setPreviousProfile(null);
+      setScreen('complete');
     }
-  }, [previousProfile]);
+  }, [previousProfile, reset]);
 
   return {
     screen,
@@ -398,13 +406,15 @@ export function useAudioAnalysis() {
     profile,
     previousProfile,
     error,
+    micPending,
     start,
     stop,
     reset,
-    retry,
+    cancel,
+    retry: confirmMicPermission,
     beginRecording,
     confirmMicPermission,
     startComparison,
-    backToOriginalResults,
+    backToOriginalResults: cancel,
   };
 }
